@@ -1,7 +1,6 @@
 const { onRequest } = require("firebase-functions/v2/https");
 const admin = require("firebase-admin");
 const express = require('express');
-const multer = require('multer');
 const path = require('path');
 const { 
     getUid, 
