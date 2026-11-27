@@ -79,7 +79,7 @@
 2. **Chart.js 與 HTML 迴圈的 Index 對齊**
    - 在 `index.ejs` 底部渲染圓餅圖時，JavaScript 定義的 `categories` 陣列必須與 HTML 區塊中定義的 `categories` 陣列長度及元素順序**完全一致**。曾經因為 JS 中多留了一個「所有卡池」，導致 Canvas 綁定錯位。
 3. **雲端函數逾時與限制**
-   - `fetchAllLogsSlowly` 刻意在迴圈中加入了 200ms 的延遲 (`sleep(200)`)，這是為了防止觸發悠星 (Yostar) 伺服器的 Rate Limit。這導致大帳號首次抓取時可能耗時 30~60 秒，因此前端必須要有 Load 畫面，且 Firebase Functions 必須給予充足的 Timeout 設置與實例數量 (`maxInstances: 10`)。
+   - `fetchAllLogsSlowly` 刻意在迴圈中加入了 200ms 的延遲 (`sleep(200)`)，這是為了防止觸發悠星 (Yostar) 伺服器的 Rate Limit。這導致大帳號首次抓取時可能耗時 30~60 秒，因此前端必須要有 Load 畫面，且 Firebase Functions 必須給予充足的 Timeout 設置與實例數量 (`maxInstances`)。
 4. **Firebase SDK 升級的技術債**
    - 目前使用的 `firebase-functions` SDK 是 `4.9.0`，如果後續升級至 `>=5.1.0`，Express Middleware 的行為或 Node 運行環境可能會發生 Breaking Changes，升級時必須進行完整的登入與抓取測試。
 5. **[CRITICAL] 每個 `res.render()` 都必須傳 `page`**
