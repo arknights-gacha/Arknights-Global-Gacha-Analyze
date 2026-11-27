@@ -20,6 +20,9 @@
   ],
   "hosting": {
     "public": "public",
+    "predeploy": [
+      "test -s \"$PROJECT_DIR/public/img/menu.png\""
+    ],
     "ignore": [
       "firebase.json",
         "**/.*",
