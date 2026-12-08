@@ -10,6 +10,7 @@ const {
     mergeLogs, 
     analyzeLogs 
 } = require('./utils');
+const { decodeLogs } = require('./logstore');
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -247,7 +248,7 @@ app.get(homePaths, async (req, res) => {
         let logs = [];
         if (logsDoc.exists) {
             const data = logsDoc.data();
-            logs = data.jsonString ? JSON.parse(data.jsonString) : (data.records || []);
+            logs = decodeLogs(data);
         }
 
         // Analyze logs to plot and interval markup
@@ -293,7 +294,7 @@ app.post('/login', async (req, res) => {
             const logsDoc = await logsDocRef.get();
             if (logsDoc.exists) {
                 const data = logsDoc.data();
-                let existing = data.jsonString ? JSON.parse(data.jsonString) : (data.records || []);
+                let existing = decodeLogs(data);
                 existing.sort((a, b) => b.at - a.at);
                 logs.sort((a, b) => b.at - a.at);
                 logs = mergeLogs(logs, existing);
@@ -334,7 +335,7 @@ app.post('/login', async (req, res) => {
                 const logsDoc = await logsDocRef.get();
                 if (logsDoc.exists) {
                     const data = logsDoc.data();
-                    let existing = data.jsonString ? JSON.parse(data.jsonString) : (data.records || []);
+                    let existing = decodeLogs(data);
                     existing.sort((a, b) => b.at - a.at);
                     logs = mergeLogs(logs, existing);
                 }
@@ -383,7 +384,7 @@ app.get('/export', async (req, res) => {
             return res.status(404).send('No logs found.');
         }
         const data = logsDoc.data();
-        const logs = data.jsonString ? JSON.parse(data.jsonString) : (data.records || []);
+        const logs = decodeLogs(data);
         res.setHeader('Content-disposition', `attachment; filename=visit_logs_${uid}.json`);
         res.setHeader('Content-type', 'application/json');
         res.send(JSON.stringify(logs, null, 2));
