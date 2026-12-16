@@ -32,6 +32,9 @@ async function getUid(yssid = '', yssidSig = '', server = 'jp') {
         throw new Error(`Cannot find Arknights data or playerInfo`);
     }
     
+    // ⚠️ lastFetched 是 UTC 字串：formatDateTime 用本地時間函式，而 Cloud Functions 和本機模擬器都跑在 UTC。
+    //    營運報表照「UTC 的 YYYY/MM/DD HH:mm:ss」解析這個欄位，不要「順手」改成台北時間或改格式；
+    //    真的要改，報表的解析要同一次一起改。需要數字時用下一行的 ts。
     arkData.playerInfo.lastFetched = formatDateTime(Math.floor(Date.now() / 1000));
     arkData.playerInfo.ts = Math.floor(Date.now() / 1000);
     

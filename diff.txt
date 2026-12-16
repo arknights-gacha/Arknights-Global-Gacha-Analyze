@@ -30,10 +30,24 @@
 <   margin: 5rem auto;
 ---
 >   margin: 2rem auto;
-1145c1145
+1125c1125
+<   height: 6.75rem;
+---
+>   height: auto;
+1134c1134
+<     height: 5rem;
+---
+>     height: auto;
+1143c1143
+<   height: 100%;
+---
+>   height: auto;
+1145,1146c1145,1146
 <   padding: 1.5rem 0 1.5rem 16.1875rem;
+<   position: absolute;
 ---
 >   padding: 0rem 0 0rem 0rem;
+>   position: relative;
 1303c1303
 <   bottom: -7.625rem;
 ---

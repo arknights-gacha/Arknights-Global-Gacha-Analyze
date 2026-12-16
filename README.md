@@ -128,6 +128,28 @@ firebase deploy --only functions,hosting
 
 ---
 
+## Data Format / 資料格式
+
+Exported files (`/export`) and the "Upload JSON" login use the same format: a JSON array with one object per pull, newest first. Each object is a record as returned by the official Yostar API, plus a `time` field added by the site.
+匯出檔（`/export`）和「上傳 JSON」登入使用同一種格式：一個 JSON 陣列，每一抽一個物件，新的在前。每個物件就是 Yostar 官方 API 回傳的紀錄，再加上網站補的 `time` 欄位。
+
+| Field / 欄位 | Type / 型別 | Meaning / 說明 |
+|---|---|---|
+| `at` | number | Pull time in Unix seconds. **This is the authoritative time**; sorting and merging use it / 抽取時間，Unix 秒。**時間以這個欄位為準**，排序與合併都用它 |
+| `atStr` | string | Time string returned by the official API, the same as the official history page / 官方 API 回傳的時間字串，和官方紀錄頁顯示的相同 |
+| `time` | string | A copy of `atStr`, shown on the page; the site does not convert it / 複製自 `atStr`，頁面顯示的就是它，網站不做時區換算 |
+| `charId` | string | Operator ID, e.g. `char_002_amiya` / 幹員 ID |
+| `charName` | string | Operator name / 幹員名稱 |
+| `rarity` | number | Zero-based: `5` = 6★, `4` = 5★, `3` = 4★, `2` = 3★ / 從 0 起算：`5` 是 6 星、`4` 是 5 星、`3` 是 4 星、`2` 是 3 星 |
+| `isNew` | boolean | Obtained for the first time / 是否首次獲得 |
+| `poolId` | string | Banner ID / 卡池 ID |
+| `poolName` | string | Banner name / 卡池名稱 |
+
+Other fields returned by the official API are kept as they are. When uploading, include `at`.
+官方 API 回傳的其他欄位照原樣保留。上傳時請帶 `at`。
+
+---
+
 ## Disclaimer & Copyright / 免責與版權聲明
 
 1. This project is not affiliated with, endorsed by, or authorized by the game's developers or publishers (including but not limited to Hypergryph, Longcheng, Ariel, Yostar, or Studio Montagne).
