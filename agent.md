@@ -16,6 +16,7 @@
   - 英日文文案已依繁中原文補齊被刪減的條款與列舉；卡池專有名詞改用四服官方客戶端字串。
   - 新增 `functions/lint-locales.js` 作為語系檔的回歸防護。
   - 修正了 `mergeLogs` 造成的紀錄重複問題，並確保了時間排序與保底計算邏輯的一致性。
+  - （2026-12-16）公告框（`.x82bAA .ab1yWq`）改由 CSS 補丁 `diff.txt` 跟著內容長高：一個區塊用一個框就好，不要再為了框高把內容切成好幾個框；要改官方 CSS 時改 `diff.txt`（`asset_download.sh` 會套用它），不要只改不進版控的 `public/css/your.css`。紀錄的欄位定義見 README 的「Data Format / 資料格式」。`playerInfo.lastFetched` 是 UTC 字串，外部報表依賴它，不要改格式或時區（見 `utils.js` 的註解）。
 
 ## 🏗️ Architecture & Core Concepts (架構與核心概念)
 
