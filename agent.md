@@ -17,6 +17,7 @@
   - 新增 `functions/lint-locales.js` 作為語系檔的回歸防護。
   - 修正了 `mergeLogs` 造成的紀錄重複問題，並確保了時間排序與保底計算邏輯的一致性。
   - （2026-12-16）公告框（`.x82bAA .ab1yWq`）改由 CSS 補丁 `diff.txt` 跟著內容長高：一個區塊用一個框就好，不要再為了框高把內容切成好幾個框；要改官方 CSS 時改 `diff.txt`（`asset_download.sh` 會套用它），不要只改不進版控的 `public/css/your.css`。紀錄的欄位定義見 README 的「Data Format / 資料格式」。`playerInfo.lastFetched` 是 UTC 字串，外部報表依賴它，不要改格式或時區（見 `utils.js` 的註解）。
+  - （2026-12-16）P6-3 紀錄壓縮：`data/logs` 改存 gzip 壓縮後的 `jsonGzip`（見下方「Firestore 儲存格式」）。上線後要退版只能 revert 這次的提交，不能退到讀取相容的 `7195d4f` 以前，否則讀不到壓縮過的文件，下次寫入還會蓋掉舊紀錄。
 
 ## 🏗️ Architecture & Core Concepts (架構與核心概念)
 
@@ -51,7 +52,7 @@
   - **本機測不出來**：模擬器不送這個標頭，而是直接原封不動傳遞 `Accept-Language`，所以本機所有語系測試都會通過。要驗證只能部署後打正式網域：
     `curl -s -o /dev/null -D- -H "Accept-Language: zh-TW" https://arknights-gacha.web.app/ | grep -i location` → 必須是 `/zh-tw/`。
   - 診斷小技巧：用程式碼未處理的地區碼（如 `zh-MO`）當對照——經 Hosting 若得到 `/zh-cn/` 就代表地區碼已遺失，若得到 `/en-us/` 則代表原始標頭有正確還原。
-- **Firestore 儲存格式**：抽卡紀錄可能高達數萬筆，為了節省 Firestore Document 儲存的陣列開銷與傳輸限制，我們將紀錄序列化為字串（`JSON.stringify`）存在 `jsonString` 欄位中。
+- **Firestore 儲存格式**：一個帳號的全部紀錄存在 `users/{uid}/data/logs` 這一份文件。Firestore 一份文件上限 1 MiB，所以紀錄用 gzip 壓縮後存在 `jsonGzip`（Bytes）欄位；之前的文件是 `JSON.stringify` 後的 `jsonString`，更早是 `records` 陣列。三種格式會長期並存，舊文件在下次寫入時才轉成 `jsonGzip`，所以讀寫一律經過 `functions/logstore.js` 的 `decodeLogs`／`encodeLogs`，不要直接讀寫這些欄位。寫入一律用 `set()` 且不加 `merge`，舊格式的欄位才會一起消失。三站（台服、悠星、終末地）的 `logstore.js` 必須完全相同。
 
 ## 🚦 Development Guidelines (開發與上手指南)
 

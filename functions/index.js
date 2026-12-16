@@ -10,7 +10,7 @@ const {
     mergeLogs, 
     analyzeLogs 
 } = require('./utils');
-const { decodeLogs } = require('./logstore');
+const { decodeLogs, encodeLogs } = require('./logstore');
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -303,9 +303,8 @@ app.post('/login', async (req, res) => {
             // Save to Firestore
             await db.collection('users').doc(uid).set({ info: infoData }, { merge: true });
             
-            // For large logs, they shouldn't exceed 1MB in a single document representing roughly 10k pulls.
-            // Using JSON.stringify bypasses Firestore's massive per-object array overhead.
-            await logsDocRef.set({ jsonString: JSON.stringify(logs) });
+            // 壓縮後存成 Bytes，格式與上限見 logstore.js（P6-3）
+            await logsDocRef.set(encodeLogs(logs));
             
             res.cookie('__session', uid, { signed: true, httpOnly: true });
             return res.redirect(`/${res.locals.lang}/`);
@@ -340,7 +339,7 @@ app.post('/login', async (req, res) => {
                     logs = mergeLogs(logs, existing);
                 }
                 await db.collection('users').doc(uid).set({ info: { uid: uid, nickName: uid } }, { merge: true });
-                await logsDocRef.set({ jsonString: JSON.stringify(logs) });
+                await logsDocRef.set(encodeLogs(logs));
                 
                 res.cookie('__session', uid, { signed: true, httpOnly: true });
                 return res.redirect(`/${res.locals.lang}/`);
@@ -359,7 +358,7 @@ app.post('/login', async (req, res) => {
             if (logs && Array.isArray(logs)) {
                 const logsDocRef = db.collection('users').doc(uid).collection('data').doc('logs');
                 await db.collection('users').doc(uid).set({ info: { uid: uid, nickName: uid } }, { merge: true });
-                await logsDocRef.set({ jsonString: JSON.stringify(logs) });
+                await logsDocRef.set(encodeLogs(logs));
                 
                 res.cookie('__session', uid, { signed: true, httpOnly: true });
                 return res.redirect(`/${res.locals.lang}/`);
