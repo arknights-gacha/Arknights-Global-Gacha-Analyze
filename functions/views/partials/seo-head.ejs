@@ -1,7 +1,8 @@
 <%
   // Shared SEO head block. Expects a `page` local: '' (home), 'login' or 'privacy'.
-  // Every URL below is built from origin + lang + page so each localized page
-  // points at its own canonical rather than a single hardcoded homepage URL.
+  // canonical, og:url and hreflang are built from origin + lang + page, so each localized
+  // page points at its own URL. The JSON-LD WebSite describes the whole site, so its url
+  // is always the homepage (Google's site-name guidance), never the current page.
   const suffix = page ? '/' + page : '/';
   const pageUrl = origin + '/' + lang + suffix;
   const ogLocale = lang === 'zh-tw' ? 'zh_TW'
@@ -22,7 +23,7 @@
       "@type": "WebSite",
       "name": "<%- t('main_heading') %>",
       "alternateName": "Arknights Global Gacha Analyzer",
-      "url": "<%= pageUrl %>",
+      "url": "<%= origin %>/",
       "inLanguage": "<%= hreflangMap[lang] %>"
     }
     </script>

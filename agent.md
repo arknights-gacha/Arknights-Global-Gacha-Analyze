@@ -12,7 +12,7 @@
   - **託管**：Firebase Hosting（負責 CDN 與請求轉發至 Functions）。
 - **當前系統狀態**：
   - 已實裝完整的 i18n 多國語系架構（`zh-tw`, `zh-cn`, `ja-jp`, `en-us`），並改為**路徑式語系網址**（`/en-us/login`）。
-  - 已完成 SEO 最佳化（每頁各自的 canonical/hreflang、JSON-LD、Open Graph、`/sitemap.xml`）。
+  - 已完成 SEO 最佳化（每頁各自的 canonical/hreflang 與 Open Graph、JSON-LD、`/sitemap.xml`）。JSON-LD `WebSite` 描述整個網站，`url` 固定是首頁。`/favicon.ico` 由 Hosting 直接 301 到 `/favicon.png`（`firebase.json` 的 `redirects`）。
   - 英日文文案已依繁中原文補齊被刪減的條款與列舉；卡池專有名詞改用四服官方客戶端字串。
   - 新增 `functions/lint-locales.js` 作為語系檔的回歸防護。
   - 修正了 `mergeLogs` 造成的紀錄重複問題，並確保了時間排序與保底計算邏輯的一致性。
@@ -30,7 +30,7 @@
 - `functions/locales/*.json`：多語系字串對應表。**`zh-tw.json` 是準據版本**，其餘語言以它為基準補齊；`zh-cn.json` 基本上是它的繁→簡轉換。
 - `functions/views/*.ejs`：視覺化介面（包含 `login.ejs`, `index.ejs`, `privacy.ejs`）。
 - `functions/views/partials/`：
-  - `seo-head.ejs`：canonical / hreflang / JSON-LD / OG 標籤，全部由 `origin` + `lang` + `page` 推導。
+  - `seo-head.ejs`：canonical / hreflang / JSON-LD / OG 標籤，全部由 `origin` + `lang` + `page` 推導；只有 JSON-LD 的 `url` 固定是首頁 `origin + '/'`（`WebSite` 描述的是整個網站）。
   - `lang-switcher.ejs`：語言選單（`<select>` 加上真實 `<a>` 連結供爬蟲使用）。
   - 抽成 partial 的原因：這兩塊原本在三個 view 裡各複製一份，正是 JSON-LD 網址被寫死成首頁的原因。
 - `functions/lint-locales.js`：語系檔檢查工具（見下方開發指南）。
@@ -97,3 +97,6 @@
 8. **不要用 `perl -0pi -e` 對 `.ejs` 做含 `${...}` 的取代**
    - 曾因此炸過：在雙引號 shell 字串裡，perl 會把 `${item.poolId}` 當成變數插值（`\Q...\E` 擋不住），pattern 塌成只剩後半段，於是四個位置全被替換、還多插了一次 `${item.poolId}`。結果是頁面直接顯示 `${...}` 原始字串。
    - 請改用 Edit 工具或 Node 腳本處理這類取代。
+9. **每一頁的 `<head>` 都要有 `<link rel="icon" type="image/png" href="/favicon.png" />`，新增頁面也一樣**
+   - 沒宣告的頁面，瀏覽器會去要 `/favicon.ico`。`firebase.json` 讓 Hosting 把它 301 到 `/favicon.png`，不會叫醒函式，但多一次轉址；有宣告就直接拿到。
+   - `public/favicon.png` 不進版控，hosting 的 `predeploy` 會檢查它存在（見 README 的部署段落）。

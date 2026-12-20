@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+# Auth-gated actions: never indexable, and every hit costs a function invocation
+# because firebase.json rewrites ** to the app function.
+Disallow: /export
+Disallow: /logout
+
+Sitemap: https://arknights-gacha.web.app/sitemap.xml

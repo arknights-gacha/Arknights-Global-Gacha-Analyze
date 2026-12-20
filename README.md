@@ -107,6 +107,9 @@ When all tests are confirmed green, simply run a single command to push the full
 
 當所有的測試都確認綠燈，只需一行指令即可把全端推上 Google Cloud 進行正式營運。
 
+> **Note:** Before deploying, put your own site icon at `public/favicon.png`. It is not in the repository, and `asset_download.sh` does not create it. Every page links to `/favicon.png` and `/favicon.ico` redirects to it, so the hosting `predeploy` check in `firebase.json` stops the deployment when the file is missing.
+> **注意：** 部署前請自行準備網站圖示，放在 `public/favicon.png`。儲存庫不包含這個檔案，`asset_download.sh` 也不會產生。每一頁都連到 `/favicon.png`，`/favicon.ico` 也會轉到它，所以檔案不存在時，`firebase.json` 的 hosting `predeploy` 檢查會擋下部署。
+
 ```bash
 # Default deployment region is us-central1 (Iowa)
 # 預設部署區域為 us-central1 (愛荷華)

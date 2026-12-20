@@ -21,12 +21,20 @@
   "hosting": {
     "public": "public",
     "predeploy": [
-      "test -s \"$PROJECT_DIR/public/img/menu.png\""
+      "test -s \"$PROJECT_DIR/public/img/menu.png\"",
+      "test -s \"$PROJECT_DIR/public/favicon.png\""
     ],
     "ignore": [
       "firebase.json",
         "**/.*",
         "**/node_modules/**"
+      ],
+      "redirects": [
+        {
+          "source": "/favicon.ico",
+          "destination": "/favicon.png",
+          "type": 301
+        }
       ],
       "rewrites": [
         {
