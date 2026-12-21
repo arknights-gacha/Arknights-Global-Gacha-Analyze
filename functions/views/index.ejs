@@ -337,6 +337,8 @@
                           <img
                             class="<%= sc %>"
                             src="https://ak-tw.hg-cdn.com/arknights/game/assets/char/avatar/<%= item.charId %>.png"
+                            data-fallback="https://cdn.jsdelivr.net/gh/yuanyan3060/ArknightsGameResource@main/avatar/<%= item.charId %>.png"
+                            onerror="this.onerror=null;this.src=this.dataset.fallback"
                             alt="<%= item.charName %>"
                           />
                           <div class="NgcapS">
@@ -413,6 +415,8 @@
                           <img
                             class="<%= sc %>"
                             src="https://ak-tw.hg-cdn.com/arknights/game/assets/char/avatar/<%= item.charId %>.png"
+                            data-fallback="https://cdn.jsdelivr.net/gh/yuanyan3060/ArknightsGameResource@main/avatar/<%= item.charId %>.png"
+                            onerror="this.onerror=null;this.src=this.dataset.fallback"
                             alt="<%= item.charName %>"
                           />
                           <div class="NgcapS"><%= item.charName %></div>

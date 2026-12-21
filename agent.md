@@ -53,6 +53,9 @@
     `curl -s -o /dev/null -D- -H "Accept-Language: zh-TW" https://arknights-gacha.web.app/ | grep -i location` → 必須是 `/zh-tw/`。
   - 診斷小技巧：用程式碼未處理的地區碼（如 `zh-MO`）當對照——經 Hosting 若得到 `/zh-cn/` 就代表地區碼已遺失，若得到 `/en-us/` 則代表原始標頭有正確還原。
 - **Firestore 儲存格式**：一個帳號的全部紀錄存在 `users/{uid}/data/logs` 這一份文件。Firestore 一份文件上限 1 MiB，所以紀錄用 gzip 壓縮後存在 `jsonGzip`（Bytes）欄位；之前的文件是 `JSON.stringify` 後的 `jsonString`，更早是 `records` 陣列。三種格式會長期並存，舊文件在下次寫入時才轉成 `jsonGzip`，所以讀寫一律經過 `functions/logstore.js` 的 `decodeLogs`／`encodeLogs`，不要直接讀寫這些欄位。寫入一律用 `set()` 且不加 `merge`，舊格式的欄位才會一起消失。三站（台服、悠星、終末地）的 `logstore.js` 必須完全相同。
+- **幹員頭像的備援**：`functions/views/index.ejs` 的頭像主圖床是台服官方 CDN（`ak-tw.hg-cdn.com`），但台服的版本進度最落後，英日服先出的新幹員在那裡會 404。每個頭像 `<img>` 因此另外帶 `data-fallback`，指向社群素材庫 `yuanyan3060/ArknightsGameResource` 經 jsDelivr 的同名檔案（`avatar/<charId>.png`，陸服素材，新幹員最早到），載入失敗時由固定的 `onerror` 換過去。
+  - **[CRITICAL] 不要把網址或 `charId` 寫進 `onerror` 的 JavaScript 字串**：`<%= %>` 把 `'` 跳脫成 `&#39;`，但瀏覽器會先把屬性解碼回 `'` 才執行。`charId` 來自紀錄本身，上傳的紀錄可以藉它注入程式碼。網址只放在 `data-fallback`，`onerror` 保持固定內容。
+  - 這個素材庫和 jsDelivr 都不是我們能控制的，所以只當備援，不要改成主圖床：失效時只會回到破圖，不影響其他功能。站內不放圖片。
 
 ## 🚦 Development Guidelines (開發與上手指南)
 
