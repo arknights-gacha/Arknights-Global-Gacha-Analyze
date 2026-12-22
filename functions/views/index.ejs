@@ -13,6 +13,25 @@
     <!-- 載入你的 CSS -->
     <link rel="stylesheet" href="/css/your.css" />
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+    <script>
+      // Operator avatar fallback: TW official CDN fails -> jsDelivr -> raw.githubusercontent.com, then stop.
+      // Only the part of the URL before /avatar/ is swapped, so charId stays inside a URL and never becomes code.
+      // Must be a synchronous <script> in <head> (before the avatars, no defer) to catch their errors;
+      // if the avatar URL in the <img> tags changes, change TW here too.
+      (function () {
+        var TW = 'https://ak-tw.hg-cdn.com/arknights/game/assets/char',
+            JSD = 'https://cdn.jsdelivr.net/gh/yuanyan3060/ArknightsGameResource@main',
+            RAW = 'https://raw.githubusercontent.com/yuanyan3060/ArknightsGameResource/main';
+        document.addEventListener('error', function (e) {
+          var img = e.target;
+          if (!img || img.tagName !== 'IMG') return;
+          var src = img.getAttribute('src') || '', k = src.indexOf('/avatar/');
+          if (k < 0) return;
+          var head = src.slice(0, k), next = head === TW ? JSD : head === JSD ? RAW : '';
+          if (next) img.setAttribute('src', next + src.slice(k));
+        }, true);
+      })();
+    </script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js"
       integrity="sha384-wFIO1nJgUOP2XDesMi2Xqyej8+jLnzOfBrJbdvz7Pp+UI88xOiL08fKFupi2KqR0"
       crossorigin="anonymous"></script>
@@ -337,8 +356,6 @@
                           <img
                             class="<%= sc %>"
                             src="https://ak-tw.hg-cdn.com/arknights/game/assets/char/avatar/<%= item.charId %>.png"
-                            data-fallback="https://cdn.jsdelivr.net/gh/yuanyan3060/ArknightsGameResource@main/avatar/<%= item.charId %>.png"
-                            onerror="this.onerror=null;this.src=this.dataset.fallback"
                             alt="<%= item.charName %>"
                           />
                           <div class="NgcapS">
@@ -415,8 +432,6 @@
                           <img
                             class="<%= sc %>"
                             src="https://ak-tw.hg-cdn.com/arknights/game/assets/char/avatar/<%= item.charId %>.png"
-                            data-fallback="https://cdn.jsdelivr.net/gh/yuanyan3060/ArknightsGameResource@main/avatar/<%= item.charId %>.png"
-                            onerror="this.onerror=null;this.src=this.dataset.fallback"
                             alt="<%= item.charName %>"
                           />
                           <div class="NgcapS"><%= item.charName %></div>
