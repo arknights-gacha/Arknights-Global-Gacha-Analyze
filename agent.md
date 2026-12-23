@@ -59,6 +59,11 @@
   - 這段 script 必須是 `<head>` 裡的同步 script（不加 `defer`／`async`，放在頭像之前），才接得到頭像的錯誤；它比對的是頭像網址的前半段，改 `<img>` 的網址時要一起改。
   - **為什麼要兩段**：jsDelivr 不支援超過 50 MB 的 GitHub repo，這個素材庫約 7 GB，所以 jsDelivr 會間歇回 `403`（「Package size exceeded the configured limit of 50 MB」）。`raw.githubusercontent.com` 沒有這個限制，但 GitHub 對未登入的請求有不公開的流量限制，所以放在後面，只接 jsDelivr 失敗的那幾張。
   - 這個素材庫、jsDelivr 和 GitHub 都不是我們能控制的，所以只當備援，不要改成主圖床：失效時只會回到破圖，不影響其他功能。站內不放圖片。
+- **整頁的捲動條（P6-1）**：統計頁 `functions/views/index.ejs` 的 `<head>` 從 jsDelivr 載入共用 repo [`arknights-gacha/gacha-analyze-common`](https://github.com/arknights-gacha/gacha-analyze-common) 的 `scrollbar.js`，鎖定 tag 並加上 `integrity`。它是鷹角官網捲動條的 vanilla JS 版，外觀全部用 `your.css` 已有的官方 class，共用 repo 裡不放 CSS。`html` 是 `overflow: hidden`，實際捲動的是 `body`，所以捲動條掛在整頁，軌道從頁首 `.n9kTOc` 的下緣開始。
+  - **升版**：共用 repo 發新 tag 之後，三站的 `index.ejs` 都要改 tag 和 `integrity`，再部署。`integrity` 要用 jsDelivr 實際提供的檔案計算（流程見共用 repo 的 `agent.md`）。
+  - **[CRITICAL] tag 不能移動或重打**：jsDelivr 會永久保存每個 tag 第一次抓到的內容。tag 移動之後 `integrity` 對不上，瀏覽器就不執行它，捲動條會消失。有問題一律在共用 repo 發新版。
+  - 載入失敗（jsDelivr 連不上、被擋、`integrity` 不符）只是沒有捲動條。初始化那段用 `if (window.GachaScrollbar)` 判斷，頁面其他功能不受影響。
+  - 原生捲軸：Chromium、Safari 的被官方 CSS 藏起來；Firefox 的刻意保留，所以 Firefox 上會同時看到兩條。
 
 ## 🚦 Development Guidelines (開發與上手指南)
 

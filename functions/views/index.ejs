@@ -35,6 +35,16 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js"
       integrity="sha384-wFIO1nJgUOP2XDesMi2Xqyej8+jLnzOfBrJbdvz7Pp+UI88xOiL08fKFupi2KqR0"
       crossorigin="anonymous"></script>
+    <!-- Page-level Hypergryph-style scrollbar from arknights-gacha/gacha-analyze-common (jsDelivr, pinned tag + SRI).
+         To upgrade, change the tag and integrity on all three sites; if it fails to load there is just no scrollbar. -->
+    <script defer src="https://cdn.jsdelivr.net/gh/arknights-gacha/gacha-analyze-common@v1.0.0/scrollbar.js"
+      integrity="sha384-YB+19tOqW/aVXda+nS+KhPpgH6p0q/6t/+I2+hszII+8lDIyXjpyyfZt1amNzr5S"
+      crossorigin="anonymous"></script>
+    <script>
+      window.addEventListener('DOMContentLoaded', function () {
+        if (window.GachaScrollbar) GachaScrollbar.attach(document.body, { below: document.querySelector('.n9kTOc') });
+      });
+    </script>
     <style>
       /* The <select> popup list is drawn by the OS, which defaults to a light
          background. Our dark theme sets a near-white text colour, which the
