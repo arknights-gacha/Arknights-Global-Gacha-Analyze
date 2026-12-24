@@ -17,6 +17,7 @@
   - 新增 `functions/lint-locales.js` 作為語系檔的回歸防護。
   - 修正了 `mergeLogs` 造成的紀錄重複問題，並確保了時間排序與保底計算邏輯的一致性。
   - （2026-12-16）公告框（`.x82bAA .ab1yWq`）改由 CSS 補丁 `diff.txt` 跟著內容長高：一個區塊用一個框就好，不要再為了框高把內容切成好幾個框；要改官方 CSS 時改 `diff.txt`（`asset_download.sh` 會套用它），不要只改不進版控的 `public/css/your.css`。紀錄的欄位定義見 README 的「Data Format / 資料格式」。`playerInfo.lastFetched` 是 UTC 字串，外部報表依賴它，不要改格式或時區（見 `utils.js` 的註解）。
+  - （2026-12-24）P2-2 等待頁：Cookie 登入（`method=cookie`）不再在 `POST /login` 裡抓完，改成和終末地一樣先轉到 `/{lang}/loading`，抓取交給 `/fetch-logs`，超過 60 秒時等待頁輪詢 `/check-ready`；`__session` 從這次開始寫物件 `{ uid }`（見下方「登入狀態的 cookie」「等待頁」）。
   - （2026-12-16）P6-3 紀錄壓縮：`data/logs` 改存 gzip 壓縮後的 `jsonGzip`（見下方「Firestore 儲存格式」）。上線後要退版只能 revert 這次的提交，不能退到讀取相容的 `7195d4f` 以前，否則讀不到壓縮過的文件，下次寫入還會蓋掉舊紀錄。
 
 ## 🏗️ Architecture & Core Concepts (架構與核心概念)
@@ -28,7 +29,7 @@
   - `mergeLogs(records, previousRecords)`：將剛抓取的紀錄與資料庫內既有的紀錄合併。
   - `analyzeLogs(logs)`：處理抽數累計（Pity accumulation）、星級統計與分類卡池邏輯。
 - `functions/locales/*.json`：多語系字串對應表。**`zh-tw.json` 是準據版本**，其餘語言以它為基準補齊；`zh-cn.json` 基本上是它的繁→簡轉換。
-- `functions/views/*.ejs`：視覺化介面（包含 `login.ejs`, `index.ejs`, `privacy.ejs`）。
+- `functions/views/*.ejs`：視覺化介面（包含 `login.ejs`, `index.ejs`, `privacy.ejs`，以及 Cookie 登入後的等待頁 `loading.ejs`）。
 - `functions/views/partials/`：
   - `seo-head.ejs`：canonical / hreflang / JSON-LD / OG 標籤，全部由 `origin` + `lang` + `page` 推導；只有 JSON-LD 的 `url` 固定是首頁 `origin + '/'`（`WebSite` 描述的是整個網站）。
   - `lang-switcher.ejs`：語言選單（`<select>` 加上真實 `<a>` 連結供爬蟲使用）。
@@ -65,9 +66,18 @@
   - 載入失敗（jsDelivr 連不上、被擋、`integrity` 不符）只是沒有捲動條。初始化那段用 `if (window.GachaScrollbar)` 判斷，頁面其他功能不受影響。
   - 原生捲軸：Chromium、Safari 的被官方 CSS 藏起來；Firefox 的刻意保留，所以 Firefox 上會同時看到兩條。
   - **隱私權頁刻意不加**：它沒有載入 `your.css`，沒有官方樣式可用，捲動的是整個視窗，原生捲軸本來就在。新增頁面時，有載入 `your.css` 的才 include 這個片段。
-- **登入狀態的 cookie 一律經過共用模組（P4-2）**：`__session` 的讀寫都用共用 repo [`arknights-gacha/gacha-analyze-common`](https://github.com/arknights-gacha/gacha-analyze-common) 的 `session.js`，以 npm 依賴安裝（`functions/package.json` 的 `github:arknights-gacha/gacha-analyze-common#<tag>`）。`index.js` 用 `createSession({ key: 'uid', fromLegacy, rewriteLegacy: false })` 設定一次，之後只呼叫 `getSession`、`setSession`、`clearSession`。
+- **登入狀態的 cookie 一律經過共用模組（P4-2）**：`__session` 的讀寫都用共用 repo [`arknights-gacha/gacha-analyze-common`](https://github.com/arknights-gacha/gacha-analyze-common) 的 `session.js`，以 npm 依賴安裝（`functions/package.json` 的 `github:arknights-gacha/gacha-analyze-common#<tag>`）。`index.js` 用 `createSession({ key: 'uid', fromLegacy })` 設定一次，之後只呼叫 `getSession`、`setSession`、`clearSession`。
   - **[CRITICAL] 不要直接讀寫 `req.signedCookies.__session` 或 `res.cookie('__session', …)`**：舊 cookie 的升級和 cookie 選項（`{ signed: true, httpOnly: true }`）都集中在模組裡，繞過它就會有某一處忘了升級或漏了 `httpOnly`。簽章仍然由本站的 `cookieParser(secret)` 負責，模組不碰密鑰。
-  - **本站寫入的仍然是裸字串 uid**：讀取時裸字串和 `{ uid }` 物件都看得懂，但所有登入方式寫的都還是字串，讀到字串也不寫回（`rewriteLegacy: false`）。這是改成物件格式的第一段：萬一要退回更早的版本，舊程式只看得懂字串。改成寫物件、打開 `rewriteLegacy` 要等 P2-2，不要提前。
+  - **本站的 cookie 是物件 `{ uid }`（2026-12-24 起，P2-2）**，Cookie 登入抓取期間另外帶 `pending`（見下一點）。以前寫的裸字串 uid 讀到時會升級成 `{ uid }` 並寫回，使用者不會被登出。要退版只能退到 P4-2 的 `26cd220`（讀得懂物件），不能更早：更早的程式會把物件當成 uid 去查資料庫。
+- **等待頁（P2-2）**：Firebase Hosting 60 秒就會回 504，所以 Cookie 登入分成幾個請求，和終末地是同一套：
+  - `POST /login`（`method=cookie`）只用 `getUid` 驗證憑證（錯誤照舊顯示在登入頁），把 `{ yssid, yssidSig, server, since }` 放進 cookie 的 `pending`，轉到 `/{lang}/loading`。這一步不寫 Firestore。
+  - `POST /fetch-logs` 抓取、合併、寫入；`GET /check-ready` 讓等待頁在 504 之後輪詢，完成時清掉 `pending`（`/fetch-logs` 的回應超過 60 秒就送不到瀏覽器，所以清除要放在這裡）。這兩個路由和 `POST /login` 一樣不帶語系前綴；等待頁的連結和完成後的轉址都帶目前的語系。
+  - `users/{uid}` 的 `info` 多三個毫秒時間戳：`fetchStartedAt`（開始，也是互斥鎖）、`lastFetchedAt`（完成）、`fetchFailedAt`（失敗）。`pending.since` 之前的完成、失敗都不算這次登入的結果。
+  - **[CRITICAL] 失敗時寫 `fetchFailedAt`，不要改成把 `fetchStartedAt` 寫回 0**：那樣 `/check-ready` 只剩 `lastFetchedAt >= 0` 可比，以前抓成功過的帳號會被回報成完成，等待頁跳到舊資料、沒有任何錯誤（終末地 2026-12-24 以前就是這樣）。
+  - **[CRITICAL] `/fetch-logs` 一律以 `getUid` 回傳的 uid 為準**：密鑰公開，cookie 可以偽造成「別人的 uid ＋ 自己的憑證」，uid 不同就回 403、不寫任何東西。
+  - **`info.lastFetched` 只在抓取成功時寫**：外部報表依賴它（UTC 字串，見上方）。不要和 `lastFetchedAt` 合併，也不要在 `/login` 先寫 `info`。
+  - 新帳號第一次抓取就失敗時，`/fetch-logs` 刪掉自己建立、只剩時間戳的文件，和以前一樣不留下任何東西。
+  - `app_sync`、`existing`、`upload` 沒有改：它們不向悠星抓取，照舊在 `POST /login` 裡完成。
   - **升版**：共用 repo 發新 tag 之後，改 `functions/package.json` 的 tag，在有 `git` 的電腦上執行 `npm --prefix functions install "github:arknights-gacha/gacha-analyze-common#<tag>" --package-lock-only` 更新 lockfile（共用 repo 是 SHA-256 格式，解析 tag 要用 `git`），確認 `git diff functions/package-lock.json` 只變了這一筆，再 `firebase deploy --only functions`。部署時 predeploy 和 Cloud Build 都照 lockfile 安裝，不需要 `git`；GitHub 連不上時那次部署會失敗，線上繼續跑舊版，晚點重試即可。
   - **[CRITICAL] tag 不能移動或重打**：lockfile 記的是 tag 當時的 commit，tag 移動之後兩邊就對不上。有問題一律在共用 repo 發新版。
 
@@ -98,7 +108,7 @@
 2. **Chart.js 與 HTML 迴圈的 Index 對齊**
    - 在 `index.ejs` 底部渲染圓餅圖時，JavaScript 定義的 `categories` 陣列必須與 HTML 區塊中定義的 `categories` 陣列長度及元素順序**完全一致**。曾經因為 JS 中多留了一個「所有卡池」，導致 Canvas 綁定錯位。
 3. **雲端函數逾時與限制**
-   - `fetchAllLogsSlowly` 刻意在迴圈中加入了 200ms 的延遲 (`sleep(200)`)，這是為了防止觸發悠星 (Yostar) 伺服器的 Rate Limit。這導致大帳號首次抓取時可能耗時 30~60 秒，因此前端必須要有 Load 畫面，且 Firebase Functions 必須給予充足的 Timeout 設置與實例數量 (`maxInstances`)。
+   - `fetchAllLogsSlowly` 刻意在迴圈中加入了 200ms 的延遲 (`sleep(200)`)，這是為了防止觸發悠星 (Yostar) 伺服器的 Rate Limit。這導致大帳號首次抓取時可能耗時 30~60 秒，因此抓取放在等待頁的 `/fetch-logs`（見上方「等待頁」），`timeoutSeconds` 設為 300（2026-12-24 起；`FETCH_STALE_MS` 320 秒必須大於它），並設有實例數量上限 (`maxInstances`)。
 4. **Firebase SDK 升級的技術債**
    - 目前使用的 `firebase-functions` SDK 是 `4.9.0`，如果後續升級至 `>=5.1.0`，Express Middleware 的行為或 Node 運行環境可能會發生 Breaking Changes，升級時必須進行完整的登入與抓取測試。
 5. **[CRITICAL] 每個 `res.render()` 都必須傳 `page`**

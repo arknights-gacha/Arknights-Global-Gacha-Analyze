@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="<%= lang === 'zh-tw' ? 'zh-Hant' : lang === 'zh-cn' ? 'zh-Hans' : lang === 'ja-jp' ? 'ja' : 'en' %>">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0" />
+  <title><%= t('loading_title') %></title>
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <link rel="stylesheet" href="/css/your.css" />
+<%- include('partials/scrollbar') %>
+  <style>
+    .loading-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 80vh;
+      text-align: center;
+      padding: 2rem;
+    }
+    .loading-spinner {
+      width: 60px;
+      height: 60px;
+      border: 4px solid rgba(16, 209, 254, 0.15);
+      border-top: 4px solid #10d1fe;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+      margin-bottom: 2rem;
+    }
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    .loading-title {
+      color: #10d1fe;
+      font-size: 1.4rem;
+      font-weight: bold;
+      margin-bottom: 1rem;
+    }
+    .loading-status {
+      color: #ababab;
+      font-size: 0.95rem;
+      line-height: 1.6;
+      max-width: 420px;
+    }
+    .loading-status .step {
+      margin: 0.3rem 0;
+      transition: color 0.3s;
+    }
+    .loading-status .step.active {
+      color: #10d1fe;
+    }
+    .loading-status .step.done {
+      color: #4caf50;
+    }
+    .loading-status .step.error {
+      color: #ff4444;
+    }
+    .loading-progress {
+      width: 280px;
+      height: 4px;
+      background: rgba(255,255,255,0.08);
+      border-radius: 2px;
+      margin: 1.5rem 0;
+      overflow: hidden;
+    }
+    .loading-progress-bar {
+      height: 100%;
+      background: linear-gradient(90deg, #10d1fe, #1bd1fe);
+      border-radius: 2px;
+      width: 0%;
+      transition: width 0.5s ease;
+    }
+  </style>
+</head>
+<body>
+  <div class="loading-container">
+    <div class="loading-spinner"></div>
+    <div class="loading-title"><%= t('loading_heading') %></div>
+    <div class="loading-progress">
+      <div class="loading-progress-bar" id="progressBar"></div>
+    </div>
+    <div class="loading-status">
+      <div class="step active" id="stepFetch"><%= t('loading_step_fetch') %></div>
+      <div class="step" id="stepMerge"><%= t('loading_step_merge') %></div>
+      <div class="step" id="stepDone"><%= t('loading_step_done') %></div>
+    </div>
+    <div style="margin-top: 2rem; color: #666; font-size: 0.8rem;">
+      <%= t('loading_note') %>
+    </div>
+  </div>
+
+  <script>
+    // Ported from the Endfield site's loading.ejs (P2-2). /fetch-logs and /check-ready are locale-agnostic like
+    // POST /login; the pages it links to keep the current locale.
+    const BASE = '/<%= lang %>';
+    const T = <%- JSON.stringify({
+      inProgress: t('loading_in_progress'),
+      fetchDone: t('loading_fetch_done'),
+      mergeDone: t('loading_merge_done'),
+      redirecting: t('loading_redirecting'),
+      waitingServer: t('loading_waiting_server'),
+      waitingWrite: t('loading_waiting_write'),
+      errSession: t('loading_err_session'),
+      errMismatch: t('loading_err_mismatch'),
+      errFetch: t('loading_err_fetch'),
+      errIncomplete: t('loading_err_incomplete'),
+      errTimeout: t('loading_err_timeout'),
+      retry: t('loading_retry'),
+      backToLogin: t('loading_back_login')
+    }) %>;
+
+    const progressBar = document.getElementById('progressBar');
+    const stepFetch = document.getElementById('stepFetch');
+    const stepMerge = document.getElementById('stepMerge');
+    const stepDone  = document.getElementById('stepDone');
+
+    let progress = 5;
+    function setProgress(val) {
+      progress = Math.min(val, 100);
+      progressBar.style.width = progress + '%';
+    }
+
+    // Slowly animate progress while waiting
+    let ticker = setInterval(() => {
+      if (progress < 85) {
+        setProgress(progress + 0.5);
+      }
+    }, 500);
+
+    function showDone() {
+      clearInterval(ticker);
+      stepFetch.classList.remove('active');
+      stepFetch.classList.add('done');
+      stepFetch.textContent = T.fetchDone;
+      stepMerge.classList.remove('active');
+      stepMerge.classList.add('done');
+      stepMerge.textContent = T.mergeDone;
+      setProgress(100);
+      stepDone.classList.add('done');
+      stepDone.textContent = T.redirecting;
+      setTimeout(() => { window.location.href = BASE + '/'; }, 800);
+    }
+
+    async function startFetch() {
+      setProgress(10);
+      stepFetch.classList.add('active');
+
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 115000); // 115s client timeout
+
+        const res = await fetch('/fetch-logs', {
+          method: 'POST',
+          signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+
+        if (res.ok) {
+          // Another request is already fetching (the lock): don't treat this as done, poll until it finishes
+          let body = null;
+          try { body = await res.json(); } catch (e) { /* no body counts as done */ }
+          if (body && body.inProgress) {
+            stepFetch.textContent = T.inProgress;
+            setProgress(60);
+            pollForReady();
+            return;
+          }
+          showDone();
+          return;
+        }
+
+        // 504 is what Hosting answers when it gives up at 60 seconds; the function keeps running on the server.
+        // This is the normal path for big accounts
+        if (res.status === 504) {
+          console.log('fetch-logs: Hosting timed out at 60s, waiting for the server to finish');
+          waitForServer();
+          return;
+        }
+
+        // Any other answer came from the function itself and is final: don't poll for it
+        let err = null;
+        try { err = await res.json(); } catch (e) { /* not JSON */ }
+        console.log('fetch-logs failed:', res.status, err && err.error);
+        if (res.status === 401 || res.status === 404) {
+          showFailure(T.errSession);
+        } else if (res.status === 403) {
+          showFailure(T.errMismatch);
+        } else {
+          showFailure(T.errFetch + (err && err.error ? ' (' + err.error + ')' : ''));
+        }
+        return;
+      } catch (e) {
+        // No response at all (the 115s client abort or a network drop): the function may still be running
+        console.log('Fetch request ended without response:', e.message);
+        waitForServer();
+      }
+    }
+
+    function waitForServer() {
+      stepFetch.textContent = T.waitingServer;
+      setProgress(60);
+      pollForReady();
+    }
+
+    function showFailure(msg) {
+      clearInterval(ticker);
+      stepMerge.classList.remove('active');
+      stepFetch.classList.remove('active');
+      stepFetch.textContent = '❌ ' + msg;
+      stepMerge.textContent = '';
+      stepDone.textContent = '';
+      const retry = document.createElement('a');
+      retry.href = BASE + '/loading';
+      retry.style.cssText = 'color:#1bd1fe;font-weight:bold;';
+      retry.textContent = T.retry;
+      const back = document.createElement('a');
+      back.href = BASE + '/login';
+      back.style.color = '#1bd1fe';
+      back.textContent = T.backToLogin;
+      stepDone.append(retry, ' ｜ ', back);
+    }
+
+    function pollForReady() {
+      stepMerge.classList.add('active');
+      stepMerge.textContent = T.waitingWrite;
+
+      // Polling needs a cap and a failure branch: when the function is killed (timeout / OOM) the completion marker
+      // is never written. POLL_MAX stays a little above the server's FETCH_STALE_MS (320s).
+      const POLL_INTERVAL_MS = 5000;
+      const POLL_MAX = 70; // 70 × 5s = 350s
+      let polls = 0;
+
+      const poll = setInterval(async () => {
+        polls++;
+        try {
+          const res = await fetch('/check-ready');
+          const data = await res.json();
+          if (data.ready) {
+            clearInterval(poll);
+            showDone();
+            return;
+          }
+          if (data.failed) {
+            clearInterval(poll);
+            showFailure(T.errIncomplete);
+            return;
+          }
+        } catch (e) {
+          // A single failed request is not a failure; keep polling
+        }
+        if (polls >= POLL_MAX) {
+          clearInterval(poll);
+          showFailure(T.errTimeout);
+        }
+      }, POLL_INTERVAL_MS);
+    }
+
+    startFetch();
+  </script>
+</body>
+</html>

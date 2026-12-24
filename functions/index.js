@@ -42,11 +42,70 @@ const cookieParser = require('cookie-parser');
 app.use(cookieParser('firebase-arknights-secret'));
 
 // Every read and write of __session goes through the shared module (gacha-analyze-common's session.js, P4-2);
-// don't touch req.signedCookies.__session directly. This is phase 1 of moving to an object cookie: reads
-// understand both the bare uid string and { uid }, but writes are still the bare uid string and old cookies are
-// not rewritten, so rolling back to an older version stays safe. Writes switch to objects with P2-2.
+// don't touch req.signedCookies.__session directly. Since P2-2 the cookie is an object { uid }, plus pending
+// credentials while the waiting page fetches. Old bare-uid string cookies are still read, and rewritten as objects.
+// Rolling back to the P4-2 version (26cd220) is safe because it reads objects; anything older is not: it would
+// treat the object as a uid.
 const { createSession } = require('gacha-analyze-common/session');
-const { getSession, setSession, clearSession } = createSession({ key: 'uid', fromLegacy: (s) => ({ uid: s }), rewriteLegacy: false });
+const { getSession, setSession, clearSession } = createSession({ key: 'uid', fromLegacy: (s) => ({ uid: s }) });
+
+// Waiting page (P2-2, ported from the Endfield site's /loading, /fetch-logs, /check-ready): a cookie login no longer
+// fetches every page inside POST /login, because Firebase Hosting answers 504 at 60 seconds. /login only verifies the
+// credentials and redirects to /loading; the fetch runs in /fetch-logs, and past 60 seconds the page polls /check-ready.
+// The credentials cross requests only inside __session's pending, never in Firestore (users/{uid} is mirrored to
+// BigQuery, so anything written there is permanent). Firestore only gains three millisecond timestamps in info:
+// fetchStartedAt, lastFetchedAt (done) and fetchFailedAt. They are not info.lastFetched (a UTC string the reports
+// parse), so don't merge them; lastFetched is still written only after a successful fetch.
+// pending.since is the time of /login: only a completion or failure after it belongs to this login.
+//
+// A fetch older than this is considered dead. It must exceed timeoutSeconds (300). Ordinary errors write
+// fetchFailedAt in the /fetch-logs catch, so this only matters when the function is killed (timeout / OOM).
+const FETCH_STALE_MS = 320 * 1000;
+const FETCH_MARKERS = ['fetchStartedAt', 'lastFetchedAt', 'fetchFailedAt'];
+
+// Fetch, merge and store. Writes data/logs first, then info (lastFetched plus the completion marker lastFetchedAt):
+// the completion marker always goes last.
+async function fetchAndStore(userDocRef, uid, infoData, yssid, yssidSig, server) {
+    let logs = await fetchAllLogsSlowly(uid, yssid, yssidSig, server);
+    console.log(`Fetched ${logs.length} logs`);
+
+    const logsDocRef = userDocRef.collection('data').doc('logs');
+    const logsDoc = await logsDocRef.get();
+    if (logsDoc.exists) {
+        const data = logsDoc.data();
+        let existing = decodeLogs(data);
+        existing.sort((a, b) => b.at - a.at);
+        logs.sort((a, b) => b.at - a.at);
+        logs = mergeLogs(logs, existing);
+    }
+
+    // 壓縮後存成 Bytes，格式與上限見 logstore.js（P6-3）
+    await logsDocRef.set(encodeLogs(logs));
+
+    infoData.lastFetchedAt = Date.now();
+    await userDocRef.set({ info: infoData }, { merge: true });
+}
+
+// A failed fetch records when it failed, so the lock lets a retry through and /check-ready reports the failure.
+// ⚠️ Don't reset fetchStartedAt to 0 instead: /check-ready would only have lastFetchedAt >= 0 to compare, and any
+// account that had fetched before would be reported as done. A document this attempt created (a new account whose
+// first fetch failed) is deleted, so a failure leaves nothing behind, as before; only when it holds nothing but timestamps.
+async function markFetchFailed(userDocRef, createdHere) {
+    if (createdHere) {
+        const deleted = await db.runTransaction(async (t) => {
+            const doc = await t.get(userDocRef);
+            if (!doc.exists) return true;
+            const data = doc.data();
+            const onlyMarkers = Object.keys(data).every(k => k === 'info')
+                && Object.keys(data.info || {}).every(k => FETCH_MARKERS.includes(k));
+            if (!onlyMarkers) return false;
+            t.delete(userDocRef);
+            return true;
+        });
+        if (deleted) return;
+    }
+    await userDocRef.set({ info: { fetchFailedAt: Date.now() } }, { merge: true });
+}
 
 // i18n Middleware
 const fs = require('fs');
@@ -231,13 +290,15 @@ app.use((req, res, next) => {
 app.get('/', (req, res) => res.redirect(302, `/${res.locals.lang}/`));
 app.get('/login', (req, res) => res.redirect(302, `/${res.locals.lang}/login`));
 app.get('/privacy', (req, res) => res.redirect(302, `/${res.locals.lang}/privacy`));
+app.get('/loading', (req, res) => res.redirect(302, `/${res.locals.lang}/loading`));
 
 const homePaths = SUPPORTED_LOCALES.map(l => `/${l}`);
 const loginPaths = SUPPORTED_LOCALES.map(l => `/${l}/login`);
 const privacyPaths = SUPPORTED_LOCALES.map(l => `/${l}/privacy`);
+const loadingPaths = SUPPORTED_LOCALES.map(l => `/${l}/loading`);
 
 app.get(homePaths, async (req, res) => {
-    const session = getSession(req);
+    const session = getSession(req, res);
     if (!session) {
         return res.redirect(`/${res.locals.lang}/login`);
     }
@@ -283,6 +344,12 @@ app.get(privacyPaths, (req, res) => {
     res.render('privacy', { page: 'privacy' });
 });
 
+app.get(loadingPaths, (req, res) => {
+    const session = getSession(req, res);
+    if (!session) return res.redirect(`/${res.locals.lang}/login`);
+    res.render('loading', { page: 'loading' });
+});
+
 app.post('/login', async (req, res) => {
     const method = req.body.method;
     
@@ -292,35 +359,18 @@ app.post('/login', async (req, res) => {
             const yssidSig = req.body.yssidSig.trim().replace(/[\r\n]+/g, '');
             const server = req.body.server || 'jp';
             
-            const [uid, infoData] = await getUid(yssid, yssidSig, server);
+            // Verify the credentials first (one request): bad or expired ones still show the error on the login page.
+            // The fetch itself runs in /fetch-logs (P2-2)
+            const [uid] = await getUid(yssid, yssidSig, server);
             console.log(`UID: ${uid}, Server: ${server}`);
-            
-            let logs = await fetchAllLogsSlowly(uid, yssid, yssidSig, server);
-            console.log(`Fetched ${logs.length} logs`);
-            
-            const logsDocRef = db.collection('users').doc(uid).collection('data').doc('logs');
-            const logsDoc = await logsDocRef.get();
-            if (logsDoc.exists) {
-                const data = logsDoc.data();
-                let existing = decodeLogs(data);
-                existing.sort((a, b) => b.at - a.at);
-                logs.sort((a, b) => b.at - a.at);
-                logs = mergeLogs(logs, existing);
-            }
-            
-            // Save to Firestore
-            await db.collection('users').doc(uid).set({ info: infoData }, { merge: true });
-            
-            // 壓縮後存成 Bytes，格式與上限見 logstore.js（P6-3）
-            await logsDocRef.set(encodeLogs(logs));
-            
-            setSession(res, uid);
-            return res.redirect(`/${res.locals.lang}/`);
+
+            setSession(res, { uid, pending: { yssid, yssidSig, server, since: Date.now() } });
+            return res.redirect(`/${res.locals.lang}/loading`);
         } else if (method === 'existing') {
             const uid = req.body.uid;
             const userDoc = await db.collection('users').doc(uid).get();
             if (userDoc.exists) {
-                setSession(res, uid);
+                setSession(res, { uid });
                 return res.redirect(`/${res.locals.lang}/`);
             } else {
                 return res.render('login', { flash: res.locals.t('err_uid_not_found'), page: 'login' });
@@ -348,8 +398,8 @@ app.post('/login', async (req, res) => {
                 }
                 await db.collection('users').doc(uid).set({ info: { uid: uid, nickName: uid } }, { merge: true });
                 await logsDocRef.set(encodeLogs(logs));
-                
-                setSession(res, uid);
+
+                setSession(res, { uid });
                 return res.redirect(`/${res.locals.lang}/`);
             } else {
                 return res.status(400).send(res.locals.t('err_bad_payload'));
@@ -367,8 +417,8 @@ app.post('/login', async (req, res) => {
                 const logsDocRef = db.collection('users').doc(uid).collection('data').doc('logs');
                 await db.collection('users').doc(uid).set({ info: { uid: uid, nickName: uid } }, { merge: true });
                 await logsDocRef.set(encodeLogs(logs));
-                
-                setSession(res, uid);
+
+                setSession(res, { uid });
                 return res.redirect(`/${res.locals.lang}/`);
             } else {
                 return res.status(400).send(res.locals.t('err_bad_payload'));
@@ -380,8 +430,111 @@ app.post('/login', async (req, res) => {
     }
 });
 
+// Locale-agnostic like POST /login; the waiting page calls both.
+app.post('/fetch-logs', async (req, res) => {
+    const session = getSession(req, res);
+    if (!session) return res.status(401).json({ error: 'unauthorized' });
+    const uid = session.uid;
+
+    // The credentials come from the cookie, never from Firestore
+    const pending = session.pending;
+    if (!pending) return res.json({ success: true, message: 'already done' });
+
+    const userDocRef = db.collection('users').doc(uid);
+    let started = false;
+    let createdHere = false;
+    try {
+        const userDoc = await userDocRef.get();
+        const info = (userDoc.exists && userDoc.data().info) || {};
+        const startedAt = info.fetchStartedAt || 0;
+        const fetchedAt = info.lastFetchedAt || 0;
+        const failedAt = info.fetchFailedAt || 0;
+
+        // This login's fetch already finished (the page was closed mid-fetch, or Hosting replaced the response that
+        // cleared pending with a 504): don't fetch again
+        if (pending.since && fetchedAt >= pending.since) {
+            setSession(res, { uid });
+            return res.json({ success: true, message: 'already done' });
+        }
+
+        // Lock: reloading /loading must not start a second fetch next to the first (requests to Yostar go one at a
+        // time). Best effort, aimed at reloads, not at real concurrency. A newer fetchFailedAt lets a retry through
+        const inProgress = startedAt > Math.max(fetchedAt, failedAt) && (Date.now() - startedAt) < FETCH_STALE_MS;
+        if (inProgress) {
+            return res.json({ success: true, inProgress: true, message: 'already running' });
+        }
+
+        // Consistency check: the uid Yostar returns is the only one that counts. The cookie secret is public, so a
+        // cookie can be forged as "someone else's uid + my credentials"; without this check my records would be
+        // written into their account. It also yields the infoData (with lastFetched) to store
+        const [apiUid, infoData] = await getUid(pending.yssid, pending.yssidSig, pending.server);
+        if (String(apiUid) !== String(uid)) {
+            console.warn('uid consistency check failed');
+            setSession(res, { uid });
+            return res.status(403).json({ error: 'uid does not match these credentials' });
+        }
+
+        // Mark the start (a timestamp only). A new account's document is created here
+        createdHere = !userDoc.exists;
+        await userDocRef.set({ info: { fetchStartedAt: Date.now() } }, { merge: true });
+        started = true;
+
+        await fetchAndStore(userDocRef, uid, infoData, pending.yssid, pending.yssidSig, pending.server);
+
+        // Drop the credentials from the cookie. This Set-Cookie only reaches the browser when the fetch ends within
+        // 60 seconds, so /check-ready clears them too
+        setSession(res, { uid });
+        return res.json({ success: true });
+    } catch (e) {
+        console.error('fetch-logs error:', e);
+        // Failing before the fetch started (e.g. credentials that just expired) writes nothing: such an error always
+        // reaches the browser within 60 seconds
+        if (started) {
+            try { await markFetchFailed(userDocRef, createdHere); } catch (ignore) {}
+        }
+        return res.status(500).json({ error: e.message });
+    }
+});
+
+// /check-ready answers in milliseconds, so its response always arrives; that is why it also clears the credentials
+app.get('/check-ready', async (req, res) => {
+    const session = getSession(req, res);
+    if (!session) return res.status(401).json({ ready: false });
+    const uid = session.uid;
+    const pending = session.pending;
+
+    try {
+        const userDoc = await db.collection('users').doc(uid).get();
+        // No document while pending is still set: a new account's first fetch failed and markFetchFailed deleted it
+        if (!userDoc.exists) return res.json(pending ? { ready: false, failed: true } : { ready: false });
+
+        const info = userDoc.data().info || {};
+        const startedAt = info.fetchStartedAt || 0;
+        const fetchedAt = info.lastFetchedAt || 0;
+        const failedAt = info.fetchFailedAt || 0;
+        // Only this login counts: completions, failures and starts before since belong to an earlier login
+        const since = (pending && pending.since) || 0;
+
+        if (fetchedAt > 0 && fetchedAt >= startedAt && fetchedAt >= since) {
+            if (pending) setSession(res, { uid });
+            return res.json({ ready: true });
+        }
+        // Failed: the credentials stay in the cookie, so the page's retry link can fetch again right away
+        if (failedAt > 0 && failedAt >= startedAt && failedAt >= since) {
+            return res.json({ ready: false, failed: true });
+        }
+        // Started too long ago without finishing: the function was killed and the catch never ran
+        if (startedAt > 0 && startedAt >= since && (Date.now() - startedAt) >= FETCH_STALE_MS) {
+            return res.json({ ready: false, failed: true });
+        }
+        return res.json({ ready: false });
+    } catch (e) {
+        return res.json({ ready: false });
+    }
+});
+
 app.get('/export', async (req, res) => {
-    const session = getSession(req);
+    const session = getSession(req, res);
     if (!session) {
         return res.redirect(`/${res.locals.lang}/login`);
     }
@@ -407,5 +560,7 @@ app.get('/logout', (req, res) => {
     res.redirect(`/${res.locals.lang}/login`);
 });
 
-// Export the Express app as a Firebase Function (HTTP), set region to US and restrict maxInstances for cost control
-exports.app = onRequest({ region: "us-central1", invoker: "public", maxInstances: 20, concurrency: 40, memory: "256MiB" }, app);
+// Export the Express app as a Firebase Function (HTTP), set region to US and restrict maxInstances for cost control.
+// timeoutSeconds 300 (default 60): /fetch-logs walks every page with sleep(200) in between. Hosting still answers 504 at
+// 60 seconds, and the waiting page then polls /check-ready (P2-2). FETCH_STALE_MS above must stay larger than this.
+exports.app = onRequest({ region: "us-central1", invoker: "public", maxInstances: 20, concurrency: 40, memory: "256MiB", timeoutSeconds: 300 }, app);
