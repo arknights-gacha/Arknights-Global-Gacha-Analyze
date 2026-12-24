@@ -12,11 +12,6 @@ const {
 } = require('./utils');
 const { decodeLogs, encodeLogs } = require('./logstore');
 
-// Placement spike for the shared session module (P4-2): checks that Cloud Build can install
-// gacha-analyze-common from GitHub as an npm dependency. Removed when P4-2 ships.
-const sharedSpike = require('gacha-analyze-common');
-console.log(`gacha-analyze-common ${sharedSpike.version} loaded`);
-
 admin.initializeApp();
 const db = admin.firestore();
 
@@ -45,6 +40,13 @@ app.use(express.static(path.join(__dirname, '../public'))); // Serving CSS logic
 // Basic session using a cookie (cookie-parser and basic token can be better, but we will use a simple UID cookie for this example app to replace Flask Session)
 const cookieParser = require('cookie-parser');
 app.use(cookieParser('firebase-arknights-secret'));
+
+// Every read and write of __session goes through the shared module (gacha-analyze-common's session.js, P4-2);
+// don't touch req.signedCookies.__session directly. This is phase 1 of moving to an object cookie: reads
+// understand both the bare uid string and { uid }, but writes are still the bare uid string and old cookies are
+// not rewritten, so rolling back to an older version stays safe. Writes switch to objects with P2-2.
+const { createSession } = require('gacha-analyze-common/session');
+const { getSession, setSession, clearSession } = createSession({ key: 'uid', fromLegacy: (s) => ({ uid: s }), rewriteLegacy: false });
 
 // i18n Middleware
 const fs = require('fs');
@@ -235,10 +237,11 @@ const loginPaths = SUPPORTED_LOCALES.map(l => `/${l}/login`);
 const privacyPaths = SUPPORTED_LOCALES.map(l => `/${l}/privacy`);
 
 app.get(homePaths, async (req, res) => {
-    const uid = req.signedCookies.__session;
-    if (!uid) {
+    const session = getSession(req);
+    if (!session) {
         return res.redirect(`/${res.locals.lang}/login`);
     }
+    const uid = session.uid;
 
     try {
         const userDoc = await db.collection('users').doc(uid).get();
@@ -311,13 +314,13 @@ app.post('/login', async (req, res) => {
             // 壓縮後存成 Bytes，格式與上限見 logstore.js（P6-3）
             await logsDocRef.set(encodeLogs(logs));
             
-            res.cookie('__session', uid, { signed: true, httpOnly: true });
+            setSession(res, uid);
             return res.redirect(`/${res.locals.lang}/`);
         } else if (method === 'existing') {
             const uid = req.body.uid;
             const userDoc = await db.collection('users').doc(uid).get();
             if (userDoc.exists) {
-                res.cookie('__session', uid, { signed: true, httpOnly: true });
+                setSession(res, uid);
                 return res.redirect(`/${res.locals.lang}/`);
             } else {
                 return res.render('login', { flash: res.locals.t('err_uid_not_found'), page: 'login' });
@@ -346,7 +349,7 @@ app.post('/login', async (req, res) => {
                 await db.collection('users').doc(uid).set({ info: { uid: uid, nickName: uid } }, { merge: true });
                 await logsDocRef.set(encodeLogs(logs));
                 
-                res.cookie('__session', uid, { signed: true, httpOnly: true });
+                setSession(res, uid);
                 return res.redirect(`/${res.locals.lang}/`);
             } else {
                 return res.status(400).send(res.locals.t('err_bad_payload'));
@@ -365,7 +368,7 @@ app.post('/login', async (req, res) => {
                 await db.collection('users').doc(uid).set({ info: { uid: uid, nickName: uid } }, { merge: true });
                 await logsDocRef.set(encodeLogs(logs));
                 
-                res.cookie('__session', uid, { signed: true, httpOnly: true });
+                setSession(res, uid);
                 return res.redirect(`/${res.locals.lang}/`);
             } else {
                 return res.status(400).send(res.locals.t('err_bad_payload'));
@@ -378,10 +381,11 @@ app.post('/login', async (req, res) => {
 });
 
 app.get('/export', async (req, res) => {
-    const uid = req.signedCookies.__session;
-    if (!uid) {
+    const session = getSession(req);
+    if (!session) {
         return res.redirect(`/${res.locals.lang}/login`);
     }
+    const uid = session.uid;
     try {
         const logsDoc = await db.collection('users').doc(uid).collection('data').doc('logs').get();
         if (!logsDoc.exists) {
@@ -399,7 +403,7 @@ app.get('/export', async (req, res) => {
 });
 
 app.get('/logout', (req, res) => {
-    res.clearCookie('__session');
+    clearSession(res);
     res.redirect(`/${res.locals.lang}/login`);
 });
 
