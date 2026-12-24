@@ -12,6 +12,11 @@ const {
 } = require('./utils');
 const { decodeLogs, encodeLogs } = require('./logstore');
 
+// Placement spike for the shared session module (P4-2): checks that Cloud Build can install
+// gacha-analyze-common from GitHub as an npm dependency. Removed when P4-2 ships.
+const sharedSpike = require('gacha-analyze-common');
+console.log(`gacha-analyze-common ${sharedSpike.version} loaded`);
+
 admin.initializeApp();
 const db = admin.firestore();
 
