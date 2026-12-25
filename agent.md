@@ -16,7 +16,7 @@
   - 英日文文案已依繁中原文補齊被刪減的條款與列舉；卡池專有名詞改用四服官方客戶端字串。
   - 新增 `functions/lint-locales.js` 作為語系檔的回歸防護。
   - 修正了 `mergeLogs` 造成的紀錄重複問題，並確保了時間排序與保底計算邏輯的一致性。
-  - （2026-12-16）公告框（`.x82bAA .ab1yWq`）改由 CSS 補丁 `diff.txt` 跟著內容長高：一個區塊用一個框就好，不要再為了框高把內容切成好幾個框；要改官方 CSS 時改 `diff.txt`（`asset_download.sh` 會套用它），不要只改不進版控的 `public/css/your.css`。紀錄的欄位定義見 README 的「Data Format / 資料格式」。`playerInfo.lastFetched` 是 UTC 字串，外部報表依賴它，不要改格式或時區（見 `utils.js` 的註解）。
+  - （2026-12-16）公告框（`.x82bAA .ab1yWq`）改由 CSS 補丁 `diff.txt` 跟著內容長高（2026-12-25 起最矮 `6.75rem`，約五行，就是官方原本的固定高度）：一個區塊用一個框就好，不要再為了框高把內容切成好幾個框；要改官方 CSS 時改 `diff.txt`（`asset_download.sh` 會套用它），不要只改不進版控的 `public/css/your.css`。紀錄的欄位定義見 README 的「Data Format / 資料格式」。`playerInfo.lastFetched` 是 UTC 字串，外部報表依賴它，不要改格式或時區（見 `utils.js` 的註解）。
   - （2026-12-25）P2-3 資料上鎖：統計頁可以用 Google 帳號把紀錄鎖起來（和台服、終末地同一套）。已上鎖的帳號，只憑 UID 看不到統計頁、不能匯出，也不能用上傳或舊版 App 覆蓋；用官方憑證登入不受限制，登入後可以直接解鎖（見下方「資料上鎖」「Google 登入」）。
   - （2026-12-24）P2-2 等待頁：Cookie 登入（`method=cookie`）不再在 `POST /login` 裡抓完，改成和終末地一樣先轉到 `/{lang}/loading`，抓取交給 `/fetch-logs`，超過 60 秒時等待頁輪詢 `/check-ready`；`__session` 從這次開始寫物件 `{ uid }`（見下方「登入狀態的 cookie」「等待頁」）。
   - （2026-12-16）P6-3 紀錄壓縮：`data/logs` 改存 gzip 壓縮後的 `jsonGzip`（見下方「Firestore 儲存格式」）。上線後要退版只能 revert 這次的提交，不能退到讀取相容的 `7195d4f` 以前，否則讀不到壓縮過的文件，下次寫入還會蓋掉舊紀錄。
