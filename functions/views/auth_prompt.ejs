@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="<%= hreflangMap[lang] %>">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title><%= t('lock_page_title') %></title>
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="stylesheet" href="/css/your.css" />
+<%- include('partials/scrollbar') %>
+    <style>
+      .login-wrapper {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        min-height: 100vh;
+        padding: 2rem;
+      }
+      .login-box {
+        background: #121212;
+        padding: 2rem;
+        border-radius: 0.5rem;
+        width: 100%;
+        max-width: 25rem;
+        text-align: center;
+        box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+      }
+      .submit-btn {
+        display: block;
+        width: 100%;
+        padding: 0.75rem;
+        background: #10d1fe;
+        border: none;
+        border-radius: 0.25rem;
+        font-weight: bold;
+        color: #000;
+        cursor: pointer;
+        margin-top: 1rem;
+        font-size: 1.1rem;
+        text-decoration: none;
+      }
+      .back-btn {
+        display: block;
+        margin-top: 1.5rem;
+        color: #10d1fe;
+        text-decoration: none;
+      }
+      .info-text {
+        color: #e0e0e0;
+        margin-bottom: 1.5rem;
+        line-height: 1.6;
+        font-size: 1.05rem;
+      }
+    </style>
+<%- include('partials/google-login') %>
+  </head>
+  <body class="dark-mode" style="background-color: #000000; color: #e0e0e0">
+    <div class="login-wrapper">
+      <div class="login-box">
+        <h2 style="color: #10d1fe; margin-top: 0; margin-bottom: 1.5rem;"><%= t('lock_heading') %></h2>
+
+        <% if (flash) { %>
+          <div style="background: rgba(255, 68, 68, 0.2); color: #ff4444; padding: 0.75rem; border-radius: 0.25rem; margin-bottom: 1.5rem; border: 1px solid #ff4444;">
+            <%= flash %>
+          </div>
+        <% } %>
+
+        <% if (method === 'app_sync') { %>
+        <%# Records uploaded by an app that sends no credentials: Google sign-in doesn't work in it either, so it has to be updated %>
+        <div class="info-text">
+          <%= t('lock_desc_owner') %><br>
+          <%= t('lock_desc_app') %>
+        </div>
+
+        <a href="https://github.com/arknights-gacha/Arknights-Global-Gacha-Helper-App/releases/latest" target="_blank" class="submit-btn"><%= t('lock_btn_update_app') %></a>
+        <% } else { %>
+        <div class="info-text">
+          <%= t('lock_desc_owner') %><br>
+          <%= t('lock_desc_google') %>
+        </div>
+
+        <button onclick="signInAndVerify()" class="submit-btn" id="authBtn"><%= t('lock_btn_google') %></button>
+
+        <div class="info-text" style="margin-top: 1.5rem; margin-bottom: 0; font-size: 0.95rem;">
+          <%= t('lock_help_title') %><br>
+          <%= t('lock_help') %>
+        </div>
+        <% } %>
+
+        <a href="/<%= lang %>/login" class="back-btn"><%= t('back_home') %></a>
+      </div>
+    </div>
+
+    <script>
+      <% const js = (value) => JSON.stringify(value).replace(/</g, '\\u003c'); %>
+      // What /login refused, handed to /login_locked once Google has verified the visitor. Firebase Hosting drops the
+      // lang cookie, so the language goes along in the body
+      const request = <%- js({ uid, method, logs, lang }) %>;
+      const T = <%- js({ google: t('lock_btn_google'), verifying: t('lock_btn_verifying'), authFailed: t('lock_auth_failed') }) %>;
+
+      async function signInAndVerify() {
+        const btn = document.getElementById('authBtn');
+        btn.disabled = true;
+        btn.innerText = T.verifying;
+        try {
+          const idToken = await googleIdToken();
+          const response = await fetch('/login_locked', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...request, idToken })
+          });
+          const data = await response.json();
+          if (data.success) {
+            window.location.href = data.redirect;
+            return;
+          }
+          alert(data.error);
+        } catch (error) {
+          console.error('Auth Error:', error);
+          if (error.code !== 'auth/popup-closed-by-user') {
+            alert(T.authFailed + (error.message || error));
+          }
+        }
+        btn.disabled = false;
+        btn.innerText = T.google;
+      }
+    </script>
+  </body>
+</html>

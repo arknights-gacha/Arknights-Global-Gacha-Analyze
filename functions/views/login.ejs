@@ -247,7 +247,7 @@
         <div class="Xo6v7v">
           <div><%= t('warning_1') %></div>
           <div><%= t('warning_2') %></div>
-          <div><%= t('warning_3') %></div>
+          <div><%- t('warning_3') %></div>
           <div><%= t('warning_4') %></div>
         </div>
       </div>
@@ -318,7 +318,12 @@
                   if (res.redirected) {
                       window.location.href = res.url;
                   } else if (res.ok) {
-                      window.location.href = '/<%= lang %>/';
+                      // No redirect: this ID is locked, and the answer is the page that asks for Google verification
+                      // (auth_prompt, with the records inside)
+                      const html = await res.text();
+                      document.open();
+                      document.write(html);
+                      document.close();
                   } else {
                       const errorText = await res.text();
                       alert("<%= t('alert_upload_fail') %>" + errorText);

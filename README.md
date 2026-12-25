@@ -35,6 +35,8 @@ Before setting up, please ensure your system has the following environments and 
 * **Firebase CLI** (`npm install -g firebase-tools`)
 * A Google account with Firebase enabled and Firestore database permissions activated (requires switching the project to the Blaze plan).
 * 已開通 Firebase 並啟用 Firestore 資料庫權限的 Google 帳號 (須將專案切換至 Blaze 方案)。
+* Google sign-in enabled in Firebase Authentication (used to lock records).
+* 在 Firebase Authentication 啟用 Google 登入（資料上鎖用）。
 
 ---
 

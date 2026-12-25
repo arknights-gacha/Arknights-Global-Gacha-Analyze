@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="<%= hreflangMap[lang] %>">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title><%= t('app_login_title') %></title>
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        background: #000;
+        color: #e0e0e0;
+        font-family: sans-serif;
+        line-height: 1.6;
+        text-align: center;
+      }
+      p {
+        margin: 0 2rem;
+      }
+      .btn {
+        margin-top: 1.5rem;
+        padding: 0.75rem 2rem;
+        background: #10d1fe;
+        border: none;
+        border-radius: 0.25rem;
+        color: #000;
+        font-size: 1.1rem;
+        font-weight: bold;
+        text-decoration: none;
+      }
+      .btn[hidden] {
+        display: none;
+      }
+    </style>
+<%- include('partials/google-login') %>
+  </head>
+  <body>
+    <p id="message"><%= t('app_login_going') %></p>
+    <a id="back" class="btn" hidden><%= t('app_login_back') %></a>
+    <button id="retry" class="btn" onclick="login()" hidden><%= t('loading_retry') %></button>
+
+    <script>
+      // This site's app opens this page in a browser tab (?state=<random>): sign in to Google, then return to the app with
+      // the idToken. The app can't read the tab's cookies, so its own URL scheme is the only way back; naming the package
+      // keeps other apps from catching it.
+      const APP_SCHEME = 'gachaappglobal', APP_PACKAGE = 'com.kaihuang1122.arknightsglobalgacha';
+      const T = <%- JSON.stringify({
+        done: t('app_login_done'),
+        notDone: t('app_login_not_done'),
+        onlyApp: t('app_login_only_app')
+      }) %>;
+      const state = new URLSearchParams(location.search).get('state') || '';
+
+      function show(text, buttonId) {
+        document.getElementById('message').textContent = text;
+        if (buttonId) document.getElementById(buttonId).hidden = false;
+      }
+
+      function failed(e) {
+        console.error(e);
+        show(T.notDone + ' ' + (e.message || e), 'retry');
+      }
+
+      function login() {
+        sessionStorage.setItem('appLoginState', state);
+        const provider = googleProvider();
+        // Always list the accounts: the one used for the lock may not be the one the browser is signed in to
+        provider.setCustomParameters({ prompt: 'select_account' });
+        firebase.auth().signInWithRedirect(provider).catch(failed);
+      }
+
+      window.addEventListener('DOMContentLoaded', async () => {
+        if (!/^[0-9a-f]{32}$/.test(state)) return show(T.onlyApp);
+        try {
+          const { user } = await firebase.auth().getRedirectResult();
+          if (user) {
+            const idToken = await user.getIdToken();
+            await firebase.auth().signOut(); // don't leave the browser signed in
+            const back = document.getElementById('back');
+            back.href = `intent://google-login?state=${state}&idToken=${idToken}#Intent;scheme=${APP_SCHEME};package=${APP_PACKAGE};end`;
+            show(T.done, 'back');
+            location.href = back.href;
+          } else if (sessionStorage.getItem('appLoginState') === state) {
+            // Been to Google and back without signing in (the back key): don't jump there again
+            show(T.notDone, 'retry');
+          } else {
+            login();
+          }
+        } catch (e) {
+          failed(e);
+        }
+      });
+    </script>
+  </body>
+</html>

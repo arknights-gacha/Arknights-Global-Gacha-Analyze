@@ -36,6 +36,7 @@
       integrity="sha384-wFIO1nJgUOP2XDesMi2Xqyej8+jLnzOfBrJbdvz7Pp+UI88xOiL08fKFupi2KqR0"
       crossorigin="anonymous"></script>
 <%- include('partials/scrollbar') %>
+<%- include('partials/google-login') %>
     <style>
       /* The <select> popup list is drawn by the OS, which defaults to a light
          background. Our dark theme sets a near-white text colour, which the
@@ -115,6 +116,11 @@
         font-size: 1.1rem;
         font-weight: normal;
       }
+      /* The header menu box has a fixed height that only fits two items: this makes room for the third (the data lock) */
+      .n9kTOc .uUPDec .Uqsjld .MvFHTi > div {
+        height: 1.75rem;
+        line-height: 1.75rem;
+      }
     </style>
   </head>
   <body class="dark-mode" style="background-color: #000000; color: #e0e0e0">
@@ -131,6 +137,12 @@
                 <div>
                   <a href="/export" download style="display: block; width: 100%; height: 100%; color: inherit; text-decoration: none;">
                     <%= t('export_results') %>
+                  </a>
+                  <div class="kR9c6i"></div>
+                </div>
+                <div>
+                  <a href="javascript:void(0)" onclick="toggleDataLock()" style="display: block; width: 100%; height: 100%; color: inherit; text-decoration: none;">
+                    <%= isLocked ? t('data_unlock') : t('data_lock') %>
                   </a>
                   <div class="kR9c6i"></div>
                 </div>
@@ -190,6 +202,7 @@
             <!-- Sidebar Footer Buttons (Moved inside nEG21w) -->
             <div style="padding: 0 1rem 2rem 1rem; border-top: 1px solid #333; margin-top: 1rem; padding-top: 1.5rem;">
               <a href="/export" download style="display: block; width: 100%; padding: 0.8rem; text-align: center; background: rgba(255,255,255,0.1); color: #fff; text-decoration: none; border-radius: 4px; margin-bottom: 0.8rem; font-weight: bold; transition: background 0.3s;" onmouseover="this.style.background='rgba(255,255,255,0.2)'" onmouseout="this.style.background='rgba(255,255,255,0.1)'"><%= t('export_results') %></a>
+              <a href="javascript:void(0)" onclick="toggleDataLock()" style="display: block; width: 100%; padding: 0.8rem; text-align: center; background: rgba(255,255,255,0.1); color: #fff; text-decoration: none; border-radius: 4px; margin-bottom: 0.8rem; font-weight: bold; transition: background 0.3s;" onmouseover="this.style.background='rgba(255,255,255,0.2)'" onmouseout="this.style.background='rgba(255,255,255,0.1)'"><%= isLocked ? t('data_unlock') : t('data_lock') %></a>
               <a href="/logout" style="display: block; width: 100%; padding: 0.8rem; text-align: center; background: rgba(27,209,254,0.2); color: #1bd1fe; text-decoration: none; border-radius: 4px; font-weight: bold; transition: background 0.3s;" onmouseover="this.style.background='rgba(27,209,254,0.3)'" onmouseout="this.style.background='rgba(27,209,254,0.2)'"><%= t('logout') %></a>
               
 <%- include('partials/lang-switcher', {
@@ -602,6 +615,46 @@
           });
         });
       });
+
+      async function toggleDataLock() {
+        const T = <%- JSON.stringify({
+          confirmUnlock: t('lock_confirm_unlock'),
+          lockDone: t('lock_done'),
+          unlockDone: t('unlock_done'),
+          failed: t('lock_failed'),
+          authFailed: t('lock_auth_failed')
+        }) %>;
+        const action = '<%= isLocked ? "unlock" : "lock" %>';
+        try {
+          // Firebase Hosting drops the lang cookie, so the language goes along in the body
+          const body = { action, lang: '<%= lang %>' };
+          if (action === 'lock') {
+            // Locking takes a Google sign-in; the lock belongs to that account
+            body.idToken = await googleIdToken();
+          } else if (!confirm(T.confirmUnlock)) {
+            // Unlocking needs no second sign-in: whoever can open this page may unlock, and the server checks that
+            return;
+          }
+
+          const response = await fetch('/api/toggleLock', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+          });
+          const data = await response.json();
+          if (data.success) {
+            alert(action === 'lock' ? T.lockDone : T.unlockDone);
+            window.location.reload();
+          } else {
+            alert(T.failed + data.error);
+          }
+        } catch (e) {
+          console.error(e);
+          if (e.code !== 'auth/popup-closed-by-user') {
+            alert(T.authFailed + (e.message || e));
+          }
+        }
+      }
     </script>
     <!-- Global Footer Menu -->
     <div id="footer-menu-container" style="position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 99999; font-family: sans-serif; user-select: none;">

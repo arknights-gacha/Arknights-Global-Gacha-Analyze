@@ -1,7 +1,10 @@
 const { onRequest } = require("firebase-functions/v2/https");
 const admin = require("firebase-admin");
+// The emulator replaces admin.firestore with a bound function, where admin.firestore.FieldValue is undefined
+const { FieldValue } = require("firebase-admin/firestore");
 const express = require('express');
 const path = require('path');
+const crypto = require('crypto');
 const { 
     getUid, 
     fetchGachaTypes,
@@ -43,11 +46,48 @@ app.use(cookieParser('firebase-arknights-secret'));
 
 // Every read and write of __session goes through the shared module (gacha-analyze-common's session.js, P4-2);
 // don't touch req.signedCookies.__session directly. Since P2-2 the cookie is an object { uid }, plus pending
-// credentials while the waiting page fetches. Old bare-uid string cookies are still read, and rewritten as objects.
+// credentials while the waiting page fetches, plus lockKey when the account is locked (see the data lock below).
+// Old bare-uid string cookies are still read, and rewritten as objects.
 // Rolling back to the P4-2 version (26cd220) is safe because it reads objects; anything older is not: it would
 // treat the object as a uid.
 const { createSession } = require('gacha-analyze-common/session');
 const { getSession, setSession, clearSession } = createSession({ key: 'uid', fromLegacy: (s) => ({ uid: s }) });
+
+// Data lock (P2-3, the same design as the TW site's P6-20): locking stores a random key in info.Key, next to info.Lock
+// (the Firebase uid of the Google account that locked it). While an account is locked, the session's lockKey must equal
+// info.Key to open the stats page or /export, or to unlock; unlocking needs no second Google sign-in. Only these get the
+// key: whoever locked it, whoever passes Google verification in /login_locked, and whoever signs in with official
+// credentials (method=cookie).
+// [CRITICAL] info.Lock must never go into the cookie: one Google account can lock several accounts, so knowing it is a
+// pass to all of them. The key must not appear in logs, error messages or pages either.
+function newLockKey() {
+    return crypto.randomBytes(32).toString('base64url');
+}
+
+function lockKeyMatches(info, session) {
+    if (typeof info.Key !== 'string' || typeof session.lockKey !== 'string') return false;
+    const expected = Buffer.from(info.Key);
+    const given = Buffer.from(session.lockKey);
+    return expected.length === given.length && crypto.timingSafeEqual(expected, given);
+}
+
+// The key of a locked account, or null when it isn't locked. Locking always writes Lock and Key together; should only
+// Lock exist, a key is added, otherwise nobody could open the account. The transaction keeps simultaneous requests to one key
+async function getOrCreateLockKey(userDocRef) {
+    return db.runTransaction(async (t) => {
+        const doc = await t.get(userDocRef);
+        const info = (doc.exists && doc.data().info) || {};
+        if (!info.Lock) return null;
+        if (typeof info.Key === 'string' && info.Key) return info.Key;
+        const key = newLockKey();
+        t.update(userDocRef, { 'info.Key': key });
+        return key;
+    });
+}
+
+function sessionFor(uid, lockKey) {
+    return lockKey ? { uid, lockKey } : { uid };
+}
 
 // Waiting page (P2-2, ported from the Endfield site's /loading, /fetch-logs, /check-ready): a cookie login no longer
 // fetches every page inside POST /login, because Firebase Hosting answers 504 at 60 seconds. /login only verifies the
@@ -311,6 +351,9 @@ app.get(homePaths, async (req, res) => {
         }
 
         let info = userDoc.data().info || {};
+        if (info.Lock && !lockKeyMatches(info, session)) {
+            return res.render('auth_prompt', { method: 'reauth', uid, logs: null, flash: res.locals.t('err_lock_reauth'), page: 'login' });
+        }
         let nickname = info.nickname || info.nickName || uid;
 
         const logsDoc = await db.collection('users').doc(uid).collection('data').doc('logs').get();
@@ -328,6 +371,7 @@ app.get(homePaths, async (req, res) => {
             stats: analyzed,
             nickname: nickname,
             uid: uid,
+            isLocked: !!info.Lock,
             page: ''
         });
     } catch (e) {
@@ -364,13 +408,19 @@ app.post('/login', async (req, res) => {
             const [uid] = await getUid(yssid, yssidSig, server);
             console.log(`UID: ${uid}, Server: ${server}`);
 
-            setSession(res, { uid, pending: { yssid, yssidSig, server, since: Date.now() } });
+            // Yostar has confirmed who owns the account, so a locked one gets its key no matter who locked it.
+            // It has to happen here: past 60 seconds /fetch-logs' Set-Cookie never arrives, and /check-ready verifies nothing
+            const lockKey = await getOrCreateLockKey(db.collection('users').doc(uid));
+            setSession(res, { ...sessionFor(uid, lockKey), pending: { yssid, yssidSig, server, since: Date.now() } });
             return res.redirect(`/${res.locals.lang}/loading`);
         } else if (method === 'existing') {
             const uid = req.body.uid;
             const userDoc = await db.collection('users').doc(uid).get();
             if (userDoc.exists) {
-                setSession(res, { uid });
+                if ((userDoc.data().info || {}).Lock) {
+                    return res.render('auth_prompt', { method: 'existing', uid, logs: null, flash: null, page: 'login' });
+                }
+                setSession(res, sessionFor(uid, null));
                 return res.redirect(`/${res.locals.lang}/`);
             } else {
                 return res.render('login', { flash: res.locals.t('err_uid_not_found'), page: 'login' });
@@ -385,10 +435,18 @@ app.post('/login', async (req, res) => {
                 return res.status(400).send(res.locals.t('err_invalid_uid'));
             }
             if (logs && Array.isArray(logs)) {
+                // The app (1.0.2 and older, or newer when it can't read the login cookies) sends records it fetched
+                // itself and no credentials, so nothing here proves who owns the account: a locked one is refused
+                const userDocRef = db.collection('users').doc(uid);
+                const userDoc = await userDocRef.get();
+                if (userDoc.exists && (userDoc.data().info || {}).Lock) {
+                    return res.render('auth_prompt', { method: 'app_sync', uid, logs: null, flash: null, page: 'login' });
+                }
+
                 // Ensure logs are sorted chronologically descending before merging
                 logs.sort((a, b) => b.at - a.at);
                 
-                const logsDocRef = db.collection('users').doc(uid).collection('data').doc('logs');
+                const logsDocRef = userDocRef.collection('data').doc('logs');
                 const logsDoc = await logsDocRef.get();
                 if (logsDoc.exists) {
                     const data = logsDoc.data();
@@ -396,10 +454,10 @@ app.post('/login', async (req, res) => {
                     existing.sort((a, b) => b.at - a.at);
                     logs = mergeLogs(logs, existing);
                 }
-                await db.collection('users').doc(uid).set({ info: { uid: uid, nickName: uid } }, { merge: true });
+                await userDocRef.set({ info: { uid: uid, nickName: uid } }, { merge: true });
                 await logsDocRef.set(encodeLogs(logs));
 
-                setSession(res, { uid });
+                setSession(res, sessionFor(uid, null));
                 return res.redirect(`/${res.locals.lang}/`);
             } else {
                 return res.status(400).send(res.locals.t('err_bad_payload'));
@@ -414,18 +472,22 @@ app.post('/login', async (req, res) => {
                 return res.status(400).send(res.locals.t('err_invalid_uid'));
             }
             if (logs && Array.isArray(logs)) {
-                const logsDocRef = db.collection('users').doc(uid).collection('data').doc('logs');
-                await db.collection('users').doc(uid).set({ info: { uid: uid, nickName: uid } }, { merge: true });
-                await logsDocRef.set(encodeLogs(logs));
+                const userDocRef = db.collection('users').doc(uid);
+                const userDoc = await userDocRef.get();
+                if (userDoc.exists && (userDoc.data().info || {}).Lock) {
+                    return res.render('auth_prompt', { method: 'upload', uid, logs, flash: null, page: 'login' });
+                }
+                await userDocRef.set({ info: { uid: uid, nickName: uid } }, { merge: true });
+                await userDocRef.collection('data').doc('logs').set(encodeLogs(logs));
 
-                setSession(res, { uid });
+                setSession(res, sessionFor(uid, null));
                 return res.redirect(`/${res.locals.lang}/`);
             } else {
                 return res.status(400).send(res.locals.t('err_bad_payload'));
             }
         }
     } catch (e) {
-        console.error(e);
+        console.error(e.stack || e); // not the whole object: an axios error carries the request headers, i.e. the credentials
         return res.render('login', { flash: e.toString(), page: 'login' });
     }
 });
@@ -439,6 +501,7 @@ app.post('/fetch-logs', async (req, res) => {
     // The credentials come from the cookie, never from Firestore
     const pending = session.pending;
     if (!pending) return res.json({ success: true, message: 'already done' });
+    const doneSession = sessionFor(uid, session.lockKey); // drops the credentials, keeps the key
 
     const userDocRef = db.collection('users').doc(uid);
     let started = false;
@@ -453,7 +516,7 @@ app.post('/fetch-logs', async (req, res) => {
         // This login's fetch already finished (the page was closed mid-fetch, or Hosting replaced the response that
         // cleared pending with a 504): don't fetch again
         if (pending.since && fetchedAt >= pending.since) {
-            setSession(res, { uid });
+            setSession(res, doneSession);
             return res.json({ success: true, message: 'already done' });
         }
 
@@ -470,7 +533,7 @@ app.post('/fetch-logs', async (req, res) => {
         const [apiUid, infoData] = await getUid(pending.yssid, pending.yssidSig, pending.server);
         if (String(apiUid) !== String(uid)) {
             console.warn('uid consistency check failed');
-            setSession(res, { uid });
+            setSession(res, doneSession);
             return res.status(403).json({ error: 'uid does not match these credentials' });
         }
 
@@ -483,10 +546,10 @@ app.post('/fetch-logs', async (req, res) => {
 
         // Drop the credentials from the cookie. This Set-Cookie only reaches the browser when the fetch ends within
         // 60 seconds, so /check-ready clears them too
-        setSession(res, { uid });
+        setSession(res, doneSession);
         return res.json({ success: true });
     } catch (e) {
-        console.error('fetch-logs error:', e);
+        console.error('fetch-logs error:', e.stack || e);
         // Failing before the fetch started (e.g. credentials that just expired) writes nothing: such an error always
         // reaches the browser within 60 seconds
         if (started) {
@@ -516,7 +579,7 @@ app.get('/check-ready', async (req, res) => {
         const since = (pending && pending.since) || 0;
 
         if (fetchedAt > 0 && fetchedAt >= startedAt && fetchedAt >= since) {
-            if (pending) setSession(res, { uid });
+            if (pending) setSession(res, sessionFor(uid, session.lockKey));
             return res.json({ ready: true });
         }
         // Failed: the credentials stay in the cookie, so the page's retry link can fetch again right away
@@ -540,9 +603,19 @@ app.get('/export', async (req, res) => {
     }
     const uid = session.uid;
     try {
-        const logsDoc = await db.collection('users').doc(uid).collection('data').doc('logs').get();
+        const userDocRef = db.collection('users').doc(uid);
+        const userDoc = await userDocRef.get();
+        if (!userDoc.exists) {
+            return res.status(404).send(res.locals.t('err_uid_not_found'));
+        }
+        const info = userDoc.data().info || {};
+        if (info.Lock && !lockKeyMatches(info, session)) {
+            return res.status(401).send(res.locals.t('err_lock_reauth'));
+        }
+
+        const logsDoc = await userDocRef.collection('data').doc('logs').get();
         if (!logsDoc.exists) {
-            return res.status(404).send('No logs found.');
+            return res.status(404).send(res.locals.t('err_uid_not_found'));
         }
         const data = logsDoc.data();
         const logs = decodeLogs(data);
@@ -551,13 +624,98 @@ app.get('/export', async (req, res) => {
         res.send(JSON.stringify(logs, null, 2));
     } catch (e) {
         console.error(e);
-        res.status(500).send('Internal Server Error');
+        res.status(500).send(res.locals.t('err_server'));
     }
 });
 
 app.get('/logout', (req, res) => {
     clearSession(res);
     res.redirect(`/${res.locals.lang}/login`);
+});
+
+// Google sign-in for the Android app. Its pages run in a WebView, where Google refuses to sign in, so the app opens this
+// page in a browser tab and gets the idToken back from it. It only works on the firebaseapp.com address: a redirect
+// sign-in has to share its origin with Firebase's own handler (/__/auth/handler), and web.app never receives the result
+app.get('/app-login', (req, res) => {
+    res.render('app_login', { page: '' });
+});
+
+// The "records are locked" page (auth_prompt) posts here after signing in to Google: only the account that locked them
+// gets the key. Locale-agnostic like POST /login, so the page sends its lang along
+app.post('/login_locked', async (req, res) => {
+    const { idToken, uid, method, logs } = req.body;
+    const t = res.locals.t;
+    try {
+        const { uid: authUid } = await admin.auth().verifyIdToken(idToken);
+
+        const userDocRef = db.collection('users').doc(uid);
+        const userDoc = await userDocRef.get();
+        if (!userDoc.exists) return res.status(404).json({ success: false, error: t('err_uid_not_found') });
+        if ((userDoc.data().info || {}).Lock !== authUid) {
+            return res.status(403).json({ success: false, error: t('err_lock_wrong_account') });
+        }
+
+        if (method === 'upload' && Array.isArray(logs)) {
+            await userDocRef.collection('data').doc('logs').set(encodeLogs(logs));
+        }
+
+        setSession(res, sessionFor(uid, await getOrCreateLockKey(userDocRef)));
+        return res.json({ success: true, redirect: `/${res.locals.lang}/` });
+    } catch (e) {
+        console.error('login_locked error:', e.stack || e);
+        return res.status(401).json({ success: false, error: t('err_verify_failed') });
+    }
+});
+
+app.post('/api/toggleLock', async (req, res) => {
+    const t = res.locals.t;
+    const session = getSession(req, res);
+    if (!session) {
+        return res.status(401).json({ success: false, error: t('loading_err_session') });
+    }
+    const { uid } = session;
+    const { idToken, action } = req.body;
+    const userDocRef = db.collection('users').doc(uid);
+
+    try {
+        if (action === 'lock') {
+            // Locking takes a Google sign-in, and the lock belongs to that account. Official credentials aren't required,
+            // so anyone who knows the uid can lock it; the owner undoes that by signing in with official credentials
+            const { uid: authUid } = await admin.auth().verifyIdToken(idToken);
+            const key = newLockKey();
+            const result = await db.runTransaction(async (tx) => {
+                const doc = await tx.get(userDocRef);
+                if (!doc.exists) return 'not-found';
+                if ((doc.data().info || {}).Lock) return 'locked';
+                tx.update(userDocRef, { 'info.Lock': authUid, 'info.Key': key });
+                return 'ok';
+            });
+            if (result === 'not-found') return res.status(404).json({ success: false, error: t('err_uid_not_found') });
+            if (result === 'locked') return res.status(400).json({ success: false, error: t('err_already_locked') });
+            setSession(res, sessionFor(uid, key));
+            return res.json({ success: true });
+        } else if (action === 'unlock') {
+            // Whoever can open the stats page (the session's key equals info.Key) can unlock, with no second Google
+            // sign-in. Hiding the button isn't enough: anyone can call this route, and cookies can be forged
+            const result = await db.runTransaction(async (tx) => {
+                const doc = await tx.get(userDocRef);
+                if (!doc.exists) return 'not-found';
+                const info = doc.data().info || {};
+                if (!info.Lock) return 'ok'; // already unlocked, e.g. in another tab: same outcome, so it's a success
+                if (!lockKeyMatches(info, session)) return 'denied';
+                tx.update(userDocRef, { 'info.Lock': FieldValue.delete(), 'info.Key': FieldValue.delete() });
+                return 'ok';
+            });
+            if (result === 'not-found') return res.status(404).json({ success: false, error: t('err_uid_not_found') });
+            if (result === 'denied') return res.status(403).json({ success: false, error: t('err_lock_denied') });
+            setSession(res, sessionFor(uid, null));
+            return res.json({ success: true });
+        }
+        return res.status(400).json({ success: false, error: 'unknown action' });
+    } catch (e) {
+        console.error('toggleLock error:', e.stack || e);
+        return res.status(500).json({ success: false, error: `${t('err_server')} (${e.message || e})` });
+    }
 });
 
 // Export the Express app as a Firebase Function (HTTP), set region to US and restrict maxInstances for cost control.

@@ -1,0 +1,55 @@
+<%#
+  Google sign-in for the data lock: the stats page, auth_prompt and app_login include this file in <head> and call
+  googleIdToken() when they need it. init.js with useEmulator=true connects to the Auth emulator when one is running
+  locally and to the real service otherwise; it makes no difference in production.
+%>
+    <script defer src="/__/firebase/10.7.0/firebase-app-compat.js"></script>
+    <script defer src="/__/firebase/10.7.0/firebase-auth-compat.js"></script>
+    <script defer src="/__/firebase/init.js?useEmulator=true"></script>
+    <script>
+      // Email only. Don't switch to GoogleAuthProvider: it also asks for the name and photo, which we don't use and must not store
+      function googleProvider() {
+        return new firebase.auth.OAuthProvider('google.com');
+      }
+
+      // Signs in to Google and resolves to an idToken. When the user cancels, the error's code is auth/popup-closed-by-user
+      function googleIdToken() {
+        var bridge = window.ReactNativeWebView;
+        if (bridge && bridge.postMessage) return appGoogleIdToken(bridge);
+        // A sign-in window opened from a page embedded in an app (Android WebView) ends up in the external browser,
+        // and its result never comes back
+        if (/; wv\)/.test(navigator.userAgent)) return Promise.reject(googleLoginUnavailable());
+        return firebase.auth().signInWithPopup(googleProvider()).then(function (result) {
+          return result.user.getIdToken();
+        });
+      }
+
+      function googleLoginUnavailable() {
+        return new Error(<%- JSON.stringify(t('lock_google_unavailable')) %>);
+      }
+
+      // Inside this site's app: the app opens /app-login in a browser tab, then calls onAppGoogleLogin with the result
+      function appGoogleIdToken(bridge) {
+        return new Promise(function (resolve, reject) {
+          if (window.onAppGoogleLogin) return; // a double tap: the first one is still running, ignore this one
+          // A random value makes the round trip and the app checks it, so an idToken slipped in by another page is refused
+          var state = Array.from(crypto.getRandomValues(new Uint8Array(16)), function (b) {
+            return b.toString(16).padStart(2, '0');
+          }).join('');
+          function finish(error, idToken) {
+            window.onAppGoogleLogin = null;
+            if (error) reject(error); else resolve(idToken);
+          }
+          // Apps up to 1.0.2 don't know this message and never answer
+          var timer = setTimeout(function () { finish(googleLoginUnavailable()); }, 3000);
+          window.onAppGoogleLogin = function (reply) {
+            clearTimeout(timer);
+            if (reply.started) return;
+            if (reply.idToken) return finish(null, reply.idToken);
+            if (reply.error) return finish(new Error(reply.error));
+            finish(Object.assign(new Error('cancelled'), { code: 'auth/popup-closed-by-user' }));
+          };
+          bridge.postMessage(JSON.stringify({ type: 'GOOGLE_LOGIN', state: state }));
+        });
+      }
+    </script>
